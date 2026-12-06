@@ -84,6 +84,7 @@ Start the server:
 Access the web interface at `http://127.0.0.1:8000`:
 - **Today:** Top shortlisted jobs matching your profile with fit breakdowns.
 - **Jobs:** Search, filter by tech keywords, workplace (remote/hybrid/onsite), and location.
+- **Projects:** Write detailed project accounts and extract verified, approved facts. Approved facts feed into cover letters, application answers, summaries and resume bullets. With **Settings > Tailoring** set to *dynamic* they can also appear as new project blocks on a tailored resume, in your template's own style.
 - **Tracker:** Kanban board tracking Saved, Applied, Interview, and Offer stages.
 - **Resumes:** View base resume templates, extracted facts, and generate tailored 1-page PDFs on demand.
 - **Health:** System doctor diagnostics, scheduler status, database size, and API budget ledger.
@@ -98,6 +99,26 @@ jobhunt golden-snapshot  # Export regression snapshot for integrity verification
 ```
 
 ---
+
+### Gemini key, base resumes and your own facts (v17)
+* **Where the Gemini key comes from & how to test it:** Save your key in **Settings > Gemini > Save Key** (stored locally in `.secrets/gemini_api_key`). Precedence is `.secrets/gemini_api_key` > `GEMINI_API_KEY` env var > `.env` > `config.local.yaml` > `config.yaml` (unsafe). Click **Test key** (runs a free read-only `models.list` check and verifies each configured task model) or the optional **Send one tiny test request** (shows the cost estimate first and goes through the budget guard). See `docs/OPERATIONS.md` section 9.
+* **Settings > Resumes** lets you view the PDF and `.tex`, compile again, replace a base and download both.
+* **Settings > Facts** lets you add, edit (with history), archive and restore facts. Your additions are stored in `data/profile/facts_user.yaml`; the tailoring engine treats them as approved sources.
+
+### Projects (v18a, v18b)
+* Write a project in your own words on the **Projects** page; the app proposes facts, checks each against your text (quote, numbers, technologies, claim words) and you approve them. Nothing reaches a resume until you approve it.
+* Every approved fact keeps its provenance (`project:<id>`), can have shorter wordings you also approve, and is held back automatically if you later edit the source text (stale) or archive it.
+
+### Dynamic tailoring (v18b)
+* **Settings > Tailoring** has a mode: **classic** (the default, exactly the behaviour you know) or **dynamic**. Dynamic is offered only when a base resume has one real project block and one real experience block to copy the style from; Settings lists each base with the reason when it is not ready.
+* Dynamic chooses from *every* approved fact and project, not only what the base resume shows. Each fact is scored by how much it adds for this job (matched requirements, family and style, impact, recency, priority, flagship, optional semantic similarity) with diminishing returns and a similarity penalty so one page is not ten versions of the same story. It then fits the page by compiling: shorter approved wording first, then dropping the weakest line, or adding the next best when the page is under-filled.
+* **No fabrication:** every bullet is the exact text of an approved fact (or a base bullet). The model never writes resume text; an optional model plan may only *name fact ids*, which are checked and bounded. Skills are reordered, never added. The validator and the one-page check are mandatory; if either fails you get the specific reason, never a silently different resume.
+* On **Resumes**, a dynamic version shows every choice with the reason it was made, the score parts, the requirements it covers, near-miss alternatives, page fill and page count. **Lock** / **Exclude** any fact and click **Re-tailor with these choices** (excluded beats locked). **Compare with classic** builds both as throwaway previews (nothing is stored, no R-number used) and shows them side by side.
+* Going back is one click: set the mode to classic. Resumes made in either mode stay as they were.
+* **New profiles** start in dynamic when the setup wizard is first completed, but only if a base resume supports it (otherwise classic). This follows an offline evaluation gate (`python scripts/eval_v18b.py real|synthetic`, `config.yaml: tailoring.fresh_profile_mode`). An existing profile, a saved choice, or a profile that already has tailored resumes is never switched.
+
+### Evidence gaps (v18b)
+* For a dynamic version the page also lists job requirements that **no approved fact supports**. The resume will not claim them. **Add a fact** opens the fact form pre-filled with the term; once you approve a fact for it, the next tailoring can use it. Requirements already listed in your Skills section are marked as such.
 
 ## Where Your Data Lives & How to Back It Up
 
@@ -124,7 +145,8 @@ jobhunt upgrade
 |---|---|---|
 | **Port 8000 in use** | Another local service is using port 8000 | jobhunt automatically binds to the next available free port. Check terminal output for the URL or pass `--port 8080`. |
 | **Tectonic missing** | Tailored LaTeX builds without generating PDFs | Run `jobhunt doctor`. Download Tectonic to `tools/tectonic/`, install via package manager (`brew install tectonic` on Mac, `scoop install tectonic` on Windows), or set `TECTONIC_PATH`. |
-| **Gemini 429 / Quota limit** | API calls fail with rate limit error | App falls back to free rule-based matching. Adjust `budget.daily_calls` in Settings -> Gemini. |
+| **Gemini 402 / Billing error** | API calls fail with HTTP 402 ("prepayment credits depleted") or 403 ("outstanding balance") | Your Google AI account has no prepaid credits or has an unpaid balance. Add credits in Google AI Studio / Cloud billing, or switch to a free-tier API key in **Settings > Gemini**. Note: the app's own monthly USD cap only guards local budget tracking and is completely separate from Google's billing/credits. Local scoring, relevance gating, and classic/dynamic deterministic tailoring still work at $0. |
+| **Gemini 429 / Quota limit** | API calls fail with rate limit or daily quota error | Wait a few minutes (or until the daily reset), use a paid/higher-tier key, or lower `budget.daily_calls` in **Settings > Budget**. App falls back to free rule-based matching and deterministic tailoring. |
 | **Model not found** | API error citing invalid model name | In Settings -> Gemini, select a model from your API key's live supported model list. |
 | **Ollama not running** | Similarity score reports 0 or Ollama unavailable | Start Ollama (`ollama serve`). In Settings -> Embeddings, you can switch provider to `gemini` or `none` (renormalizes fit and location weights automatically). |
 | **macOS LaunchAgents error** | `schedule-install` fails on macOS | Ensure your terminal has permission to write to `~/Library/LaunchAgents`. Alternatively, use the default `in_app` backend. |
@@ -158,9 +180,6 @@ jobhunt upgrade
 
 ## Contributing & Bug Reports
 
-When opening an issue or reporting a bug, please include:
-1. The output of `jobhunt doctor`
-2. Operating system and architecture (e.g., Windows 11 x64, macOS Sonoma Apple Silicon M2)
-3. Relevant error messages from `data/logs/` (sensitive keys and tokens are automatically masked).
+If something looks wrong, run `jobhunt doctor --report` and send the generated `doctor_report.txt` file (it is automatically scrubbed of keys, emails, phone numbers, home paths, and personal resume text). You can also include your OS and architecture and any relevant lines from `data/logs/`.
 
 **Privacy Notice:** Never include personal resumes, application answers, or unmasked credentials in bug reports.

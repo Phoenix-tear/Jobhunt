@@ -3,16 +3,24 @@ import type { JobFilters } from '../lib/filters'
 /** Non-2xx answer from the API (FastAPI error bodies carry `detail`). */
 export class ApiError extends Error {
   readonly status: number
+  /** The raw `detail` of the error body (a string, a list, or an object such as `{problems: [...]}`). */
+  readonly detail: unknown
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, detail?: unknown) {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    this.detail = detail
   }
 }
 
 function describeDetail(detail: unknown, fallback: string): string {
   if (typeof detail === 'string') return detail
+  if (typeof detail === 'object' && detail !== null && !Array.isArray(detail)) {
+    const record = detail as { problems?: unknown; message?: unknown }
+    if (Array.isArray(record.problems) && record.problems.length > 0) return record.problems.map(String).join(' ')
+    if (typeof record.message === 'string') return record.message
+  }
   if (Array.isArray(detail)) {
     // FastAPI validation errors: [{loc: [...], msg: '...'}]
     return detail
@@ -40,7 +48,7 @@ export async function getCsrfToken(): Promise<string> {
     const res = await fetch('/api/bootstrap')
     if (res.ok) {
       const data = await res.json()
-      cachedToken = data.csrf_token || ''
+      cachedToken = data.token || data.csrf_token || ''
       return cachedToken!
     }
   } catch {
@@ -81,7 +89,11 @@ export async function requestJson<T>(path: string, init?: RequestInit): Promise<
   }
   if (!response.ok) {
     const detail = typeof body === 'object' && body !== null && 'detail' in body ? (body as { detail: unknown }).detail : null
-    throw new ApiError(response.status, describeDetail(detail, `Request failed (${response.status})`))
+    if (response.status === 403 && typeof detail === 'string' && detail.toLowerCase().includes('x-jobhunt-token')) {
+      // The per-process token changed: the server was restarted after this page loaded.
+      throw new ApiError(403, 'The server was restarted since this page loaded. Refresh the page and try again.', detail)
+    }
+    throw new ApiError(response.status, describeDetail(detail, `Request failed (${response.status})`), detail)
   }
   return body as T
 }

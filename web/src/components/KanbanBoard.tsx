@@ -25,11 +25,11 @@ import { useToast } from './Toast'
 import { Chip } from './ui'
 
 const COLUMN_TONES: Record<Stage, string> = {
-  saved: 'border-t-stone-400',
-  applied: 'border-t-sky-500',
-  oa_interview: 'border-t-amber-500',
-  offer: 'border-t-emerald-500',
-  rejected: 'border-t-rose-500',
+  saved: 'border-t-border-strong',
+  applied: 'border-t-info',
+  oa_interview: 'border-t-warning',
+  offer: 'border-t-success',
+  rejected: 'border-t-danger',
 }
 
 // Pointer position wins (drop where the cursor is); keyboard drags fall back to rectangle overlap.
@@ -136,13 +136,13 @@ function KanbanColumn({ stage, cards }: { stage: Stage; cards: BoardCard[] }) {
       ref={setNodeRef}
       role="listitem"
       aria-label={`${STAGE_LABELS[stage]} column`}
-      className={`flex min-h-[200px] min-w-[240px] flex-col rounded-lg border border-t-4 border-stone-200 bg-stone-100/70 p-2 dark:border-stone-800 dark:bg-stone-900/60 ${COLUMN_TONES[stage]} ${
-        isOver ? 'ring-2 ring-brand-600' : ''
+      className={`flex min-h-[220px] min-w-[240px] flex-col rounded-xl border border-t-4 border-border bg-surface-raised/40 p-2.5 text-text ${COLUMN_TONES[stage]} ${
+        isOver ? 'ring-2 ring-accent' : ''
       }`}
     >
-      <h2 className="mb-2 flex items-center justify-between px-1 text-sm font-semibold">
+      <h2 className="mb-2 flex items-center justify-between px-1 text-sm font-bold text-text">
         {STAGE_LABELS[stage]}
-        <span className="rounded-full bg-stone-200 px-2 text-xs font-medium tabular-nums dark:bg-stone-800" aria-label={`${cards.length} cards`}>
+        <span className="rounded-full bg-surface border border-border px-2 py-0.5 text-xs font-semibold tabular-nums text-text shadow-xs" aria-label={`${cards.length} cards`}>
           {cards.length}
         </span>
       </h2>
@@ -153,7 +153,7 @@ function KanbanColumn({ stage, cards }: { stage: Stage; cards: BoardCard[] }) {
           </li>
         ))}
       </ul>
-      {cards.length === 0 ? <p className="px-1 py-6 text-center text-xs text-stone-400">Drop a card here</p> : null}
+      {cards.length === 0 ? <p className="px-1 py-8 text-center text-xs text-text-muted">Drop a card here</p> : null}
     </section>
   )
 }
@@ -198,8 +198,8 @@ function KanbanCard({ card }: { card: BoardCard }) {
       data-application-id={application.id}
       data-stage={application.stage}
       data-overdue={overdue}
-      className={`rounded-lg border bg-white p-3 text-sm shadow-sm dark:bg-stone-900 ${
-        overdue ? 'border-rose-400 dark:border-rose-600' : 'border-stone-200 dark:border-stone-700'
+      className={`rounded-xl border bg-surface p-3 text-sm text-text shadow-xs ${
+        overdue ? 'border-2 border-danger bg-danger-soft/20' : 'border-border'
       } ${isDragging ? 'relative z-20 opacity-90 shadow-xl' : ''}`}
     >
       <div className="flex items-start gap-2">
@@ -209,17 +209,17 @@ function KanbanCard({ card }: { card: BoardCard }) {
           {...attributes}
           {...listeners}
           aria-label={`Drag ${card.title}. Space to pick up, arrow keys to change column.`}
-          className="mt-0.5 shrink-0 cursor-grab touch-none rounded px-1 text-stone-400 hover:bg-stone-100 hover:text-stone-700 active:cursor-grabbing dark:hover:bg-stone-800"
+          className="mt-0.5 shrink-0 cursor-grab touch-none rounded px-1 text-text-muted hover:bg-surface-raised hover:text-text active:cursor-grabbing transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring"
         >
           ⋮⋮
         </button>
         <div className="min-w-0 flex-1">
-          <Link to={`/jobs?job=${application.job_id}`} className="block truncate font-medium hover:underline" title={card.title}>
+          <Link to={`/jobs?job=${application.job_id}`} className="block truncate font-semibold text-text hover:underline" title={card.title}>
             {card.title}
           </Link>
-          <p className="truncate text-xs text-stone-500">
+          <p className="truncate text-xs text-text-muted">
             {card.company_name || 'Unknown company'}
-            {card.location ? ` · ${card.location}` : ''}
+            {card.location ? <span className="opacity-80"> · {card.location}</span> : null}
           </p>
         </div>
       </div>
@@ -231,12 +231,12 @@ function KanbanCard({ card }: { card: BoardCard }) {
       </div>
 
       <div className="mt-2 grid grid-cols-2 gap-2">
-        <label className="text-xs text-stone-500">
+        <label className="text-xs font-medium text-text-muted">
           Move to
           <select
             value={application.stage}
             onChange={(event) => move(application.id, event.target.value as Stage, card.title)}
-            className="mt-0.5 block w-full rounded border border-stone-300 bg-white px-1.5 py-1 text-sm text-stone-900 dark:border-stone-600 dark:bg-stone-800 dark:text-stone-100"
+            className="mt-0.5 block w-full rounded border border-border bg-surface px-1.5 py-1 text-xs text-text focus:ring-2 focus:ring-focus-ring"
           >
             {STAGES.map((stage) => (
               <option key={stage} value={stage}>
@@ -245,14 +245,14 @@ function KanbanCard({ card }: { card: BoardCard }) {
             ))}
           </select>
         </label>
-        <label className="text-xs text-stone-500">
+        <label className="text-xs font-medium text-text-muted">
           Follow up
           <input
             type="date"
             value={application.follow_up_at?.slice(0, 10) ?? ''}
             onChange={(event) => saveFollowUp(event.target.value)}
-            className={`mt-0.5 block w-full rounded border bg-white px-1.5 py-0.5 text-sm text-stone-900 dark:bg-stone-800 dark:text-stone-100 ${
-              overdue ? 'border-rose-400 font-medium text-rose-700 dark:text-rose-300' : 'border-stone-300 dark:border-stone-600'
+            className={`mt-0.5 block w-full rounded border bg-surface px-1.5 py-0.5 text-xs text-text focus:ring-2 focus:ring-focus-ring ${
+              overdue ? 'border-danger font-semibold text-on-danger-soft' : 'border-border'
             }`}
           />
         </label>
@@ -260,7 +260,7 @@ function KanbanCard({ card }: { card: BoardCard }) {
 
       <div className="mt-2 grid grid-cols-3 gap-1.5">
         {(['contact_name', 'contact_email', 'contact_phone'] as const).map((field) => (
-          <label key={field} className="text-xs text-stone-500">
+          <label key={field} className="text-xs font-medium text-text-muted">
             {field === 'contact_name' ? 'Recruiter' : field === 'contact_email' ? 'Email' : 'Phone'}
             <input
               type="text"
@@ -274,13 +274,13 @@ function KanbanCard({ card }: { card: BoardCard }) {
                   { onError: (error) => notify(`Could not save the contact: ${error.message}`, 'error') },
                 )
               }}
-              className="mt-0.5 block w-full rounded border border-stone-300 bg-white px-1.5 py-0.5 text-sm text-stone-900 dark:border-stone-600 dark:bg-stone-800 dark:text-stone-100"
+              className="mt-0.5 block w-full rounded border border-border bg-surface px-1.5 py-0.5 text-xs text-text focus:ring-2 focus:ring-focus-ring"
             />
           </label>
         ))}
       </div>
 
-      <label className="mt-2 block text-xs text-stone-500">
+      <label className="mt-2 block text-xs font-medium text-text-muted">
         Notes
         <textarea
           value={notes}
@@ -289,25 +289,25 @@ function KanbanCard({ card }: { card: BoardCard }) {
           rows={2}
           maxLength={10000}
           placeholder="Recruiter, referral, interview dates…"
-          className="mt-0.5 block w-full resize-y rounded border border-stone-300 bg-white px-1.5 py-1 text-sm text-stone-900 dark:border-stone-600 dark:bg-stone-800 dark:text-stone-100"
+          className="mt-0.5 block w-full resize-y rounded border border-border bg-surface px-1.5 py-1 text-xs text-text focus:ring-2 focus:ring-focus-ring"
         />
       </label>
 
-      <div className="mt-2 flex items-center justify-between text-xs">
+      <div className="mt-3 flex items-center justify-between text-xs border-t border-border-subtle pt-2">
         {application.tailored_resume_id ? (
           <Link
             to={`/resumes?resume=${application.tailored_resume_id}`}
-            className="mr-2 text-emerald-700 hover:underline dark:text-emerald-300"
+            className="mr-2 font-semibold text-success hover:underline"
           >
             Resume {application.resume_number ? `R-${String(application.resume_number).padStart(4, '0')}` : '✓'}
           </Link>
         ) : null}
         {card.apply_url ? (
-          <a href={card.apply_url} target="_blank" rel="noopener noreferrer" className="text-brand-700 hover:underline dark:text-brand-100">
+          <a href={card.apply_url} target="_blank" rel="noopener noreferrer" className="font-semibold text-accent hover:underline">
             Open apply page ↗
           </a>
         ) : (
-          <span className="text-stone-400">No apply link</span>
+          <span className="text-text-muted opacity-80">No apply link</span>
         )}
         {application.stage === 'saved' ? (
           <button
@@ -317,7 +317,7 @@ function KanbanCard({ card }: { card: BoardCard }) {
                 onError: (error) => notify(`Could not remove “${card.title}”: ${error.message}`, 'error'),
               })
             }
-            className="rounded px-1.5 py-0.5 text-rose-700 hover:bg-rose-50 dark:text-rose-300 dark:hover:bg-rose-950"
+            className="rounded px-1.5 py-0.5 font-semibold text-on-danger-soft hover:bg-danger-soft transition-colors cursor-pointer"
           >
             Remove
           </button>

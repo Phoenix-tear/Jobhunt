@@ -8,6 +8,7 @@ import { HealthPage } from './pages/HealthPage'
 import { JobsPage } from './pages/JobsPage'
 import { TodayPage } from './pages/TodayPage'
 import { ResumesPage } from './pages/ResumesPage'
+import { ProjectsPage } from './pages/ProjectsPage'
 import { TrackerPage } from './pages/TrackerPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { SetupWizardPage } from './pages/SetupWizardPage'
@@ -59,6 +60,7 @@ export function App() {
               <Route path="today" element={<TodayPage />} />
               <Route path="jobs" element={<JobsPage />} />
               <Route path="resumes" element={<ResumesPage />} />
+              <Route path="projects" element={<ProjectsPage />} />
               <Route path="tracker" element={<TrackerPage />} />
               <Route path="health" element={<HealthPage />} />
               <Route path="settings" element={<SettingsPage />} />

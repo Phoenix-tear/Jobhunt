@@ -84,8 +84,14 @@ def load_profile(path: Path | str | None = None) -> Profile:
 
 
 def get_profile(config: Any | None = None) -> Profile:
-    """Single global accessor for the current Profile."""
+    """Single global accessor for the current Profile, honouring `config.profiles.profile_dir` when present."""
     global _ACTIVE_PROFILE
+    if config is not None:
+        profile_dir = getattr(getattr(config, "profiles", None), "profile_dir", None)
+        if profile_dir:
+            candidate = config.resolve_path(profile_dir) / "profile.yaml"
+            if candidate.is_file():
+                return load_profile(candidate)
     if _ACTIVE_PROFILE is None:
         _ACTIVE_PROFILE = load_profile()
     return _ACTIVE_PROFILE

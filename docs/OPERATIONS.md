@@ -146,3 +146,40 @@ All application data lives in `data/jobhunt.sqlite3`.
   sqlite3 data/jobhunt.sqlite3 ".backup 'data/backups/manual_backup.sqlite3'"
   ```
 - **Restore:** Terminate `jobhunt serve`, replace `data/jobhunt.sqlite3` with your backup copy, and restart the server.
+
+## 9. Gemini API Key: Where It Lives and Which One Wins
+
+One key can exist in several places. The app uses the first one it finds, in this order (`src/jobhunt/settings/secrets.py`, `resolve_gemini_key`):
+
+1. `.secrets/gemini_api_key` (what **Settings > Gemini > Save Key** writes)
+2. the `GEMINI_API_KEY` environment variable
+3. `.env`
+4. `config.local.yaml`
+5. `config.yaml` (not safe: it is committed, so this source is flagged)
+
+The command line, the scheduled tasks and the web server all use the same order. **Settings > Gemini** shows `{present, source, last4}` read back from disk, and a warning if a lower-priority place holds a *different* key (a "shadowed" key). The **Remove the old key from .env** button asks first, writes `.env.bak`, and removes only the `GEMINI_API_KEY` line; nothing touches `.env` otherwise.
+
+**Test the key**: *Test key* calls the read-only `models.list` (no cost) and checks that the model configured for each task exists. *Send one tiny test request* is optional: it shows the cost estimate first and goes through the budget guard. Messages are plain language ("Google says your prepaid credits are used up"), never Python errors.
+
+### "Deterministic path" on a tailored resume & 402 / 429 Errors
+The Resumes page and the job panel say *why* no model was used (prepaid credits used up, quota, key rejected, model name not found, timeout, network, unusable plan, over your budget) and offer **Retry**, which shows the cost estimate before anything is sent.
+* **HTTP 402 (or 403 billing balance):** Google reports that prepaid credits are depleted or the billing account has an outstanding balance. Add credits in Google AI Studio / Cloud billing, or switch to a free-tier key in **Settings > Gemini**.
+* **HTTP 429:** Rate limit (RPM) or daily quota exceeded. Wait a few minutes or until the daily reset, or lower daily call limits in **Settings > Budget**.
+* **App cap vs Google billing:** Jobhunt's monthly USD cap in `data/settings.yaml` (**Settings > Budget**) is a local safety limit tracked in `llm_usage`; it is completely separate from Google's own billing account and prepaid credit balance. Health, `jobhunt doctor`, and `morning-check` surface billing errors (`billing error (402) since <date>`) and any 402/429 errors from the last 24 hours.
+
+## 10. Projects, Dynamic Tailoring & Evidence Gaps (v18a / v18b)
+
+* **Projects (`/projects`):** Write detailed project descriptions, click **Suggest facts from this project** (or **Split into candidate sentences** for $0 offline extraction), verify each candidate against its verbatim quote/numbers/tech rules, and approve them into `data/profile/facts_user.yaml` (`source: project:<id>`).
+* **Classic vs Dynamic Tailoring (`Settings > Tailoring`):** **Classic** keeps your existing base resume block structure. **Dynamic** scores every approved fact across your resumes and projects, renders new project blocks in your template's exact style (verified by `learn_block_templates` round-trip proof), fits strictly onto 1 page, and never invents text. On **Resumes**, **Lock** / **Exclude** facts and re-tailor, or click **Compare with classic** to inspect throwaway side-by-side previews of both engines.
+* **Evidence gaps:** Dynamic versions list job requirements that no approved fact supports, with an **Add a fact** shortcut pre-filled with the missing term (never claimed on the resume until a fact is approved).
+
+## 11. Base Resumes and Facts (Settings)
+
+* **Settings > Resumes**: one card per base resume. View PDF, View .tex (read only, line numbers, copy), download both, *Compile again*, *Replace* (the old file goes to `data/trash/resumes`, never deleted), and *Facts from this resume*.
+* **Settings > Facts**: facts parsed from your `.tex` live in `data/profile/facts_tex.md` (unchanged by this feature). Facts you add live in `data/profile/facts_user.yaml` (git-ignored). Edits keep their history; *Archive* hides a fact and *Restore* brings it back; nothing is hard-deleted. Each fact shows its source (`base_tex` or `user_added`) and how many tailored resumes used it.
+
+## 12. Settings Persistence & Diagnostics
+
+Everything on Settings is saved to disk and read back after a refresh or restart: Gemini key (`.secrets`), Budget/Schedule/Sources/Profile/Tailoring preferences (`data/settings.yaml`), application answers (`data/profile/application_answers.yaml`, only the keys you change; comments are kept), summaries, resumes and facts. `scripts/contract_check.py` lists every `/api/...` call the web app makes that has no matching backend route (it should print none). `web/scripts/v17_persistence.cjs` is a one-run browser check in a temporary data folder on a free port.
+
+If something looks wrong, run `jobhunt doctor --report` and send the generated `doctor_report.txt` file (all keys, emails, phone numbers, home paths, and resume contents are scrubbed automatically).

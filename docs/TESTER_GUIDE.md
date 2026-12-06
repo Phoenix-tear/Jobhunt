@@ -73,11 +73,27 @@ When you first open `http://localhost:8000/setup`, the interactive wizard will g
 
 Try these features to verify everything works smoothly:
 
+- [ ] **Projects & Fact Extraction (v18a):** Open the **Projects** tab. Create or edit a project, write a detailed write-up with metrics and challenges, and click **Suggest facts from this project** or **Split into candidate sentences**. Review and approve candidate facts side-by-side with source quotes, and verify they appear in your approved facts catalog.
+- [ ] **Projects to a tailored resume (v18b):** On a throwaway copy of your data: (1) open **Projects** and write one project with real numbers; (2) click **Suggest facts**, approve the ones that look right and read any warnings; (3) open **Settings > Tailoring**, choose **Dynamic** (it is disabled with a reason if your base resume cannot supply a block style) and save; (4) open a target job and click **Tailor**; (5) on **Resumes** check that every bullet has a reason and the PDF is one page, then **Lock** one fact and **Exclude** another and click **Re-tailor with these choices**; (6) click **Compare with classic**; (7) under **Evidence gaps** click **Add a fact** for a missing requirement and confirm the note says the resume will not claim it until a fact exists. Set the mode back to **Classic** to confirm nothing else changed.
 - [ ] **System Health:** Run `jobhunt doctor` in your terminal or visit the **Health** tab in the UI. All required checks should show green `[OK]`.
 - [ ] **Board Navigation:** Open the **Jobs** page. Filter by category (Target, Maybe, Excluded) and verify location filtering matches your preference.
 - [ ] **Resume Tailoring:** Click any target job, open the **Tailor Resume** panel, and click **Preview / Tailor**. Check that the resulting PDF is exactly 1 page and retains all your factual accomplishments.
 - [ ] **Tracker & Applications:** Move a job from "Target" to "Applied" on the **Tracker** Kanban board. Add a note or follow-up date.
 - [ ] **Scheduler Verification:** Run `jobhunt schedule-status` to inspect your active backend and next scheduled run.
+
+### Projects & Verifiable Facts (v18a)
+- **Top-Level Navigation:** Access **Projects** from the header or after the Facts step in the onboarding wizard.
+- **Detailed Descriptions:** Store unlimited projects with structured metadata (title, slug, role, dates, stack, priority, flagship status) and in-depth write-ups up to 20,000 characters. Autosaved locally in browser storage.
+- **Strict Deterministic Verification:** Proposes candidates via Gemini (**Suggest facts from this project**) or deterministic sentence splitting (**Split into candidate sentences**). Every candidate is verified against source text (verbatim quote match, number/metric check, technology alias match, claim word verification, past tense action verb check, duplicate suppression). Approve candidates individually or with **Approve All Valid**.
+- **Classic vs Dynamic Tailoring & Compare with classic (v18b):** Approved facts keep provenance (`source = project:<id>`) and feed cover letters, application answers, summaries and bullets. Under **Settings > Tailoring**, **classic** (default for existing profiles) keeps your base template structure unchanged, whereas **dynamic** (default for new profiles when a base resume supports it) selects from all approved facts and projects and prints new project blocks in your template's own style. On **Resumes**, **Compare with classic** builds throwaway side-by-side previews of both modes (no R-number stored) and **Evidence gaps** lists missing job requirements with an **Add a fact** shortcut.
+
+### Gemini Key, Testing & Billing / Quota Errors (402 / 429)
+- **Where the key comes from:** Save your API key in **Settings > Gemini** (written to `.secrets/gemini_api_key`). Precedence order is `.secrets/gemini_api_key` > `GEMINI_API_KEY` environment variable > `.env` > `config.local.yaml` > `config.yaml`.
+- **How to test it:** Click **Test key** in **Settings > Gemini** to run a free read-only `models.list` check and verify every configured task model, or click **Send one tiny test request** to run a single small `generateContent` check through the budget guard (shows cost estimate first).
+- **What 402 and 429 mean:**
+  - **HTTP 402 (or 403 billing balance):** Your Google AI account's prepaid credits are depleted or billing has an outstanding balance. Add credits in Google AI Studio / Cloud billing, or switch to a free-tier Gemini key in **Settings > Gemini**.
+  - **HTTP 429:** You hit Google's rate limit (requests per minute) or daily free-tier quota. Wait a few minutes or until the next day, or reduce daily call limits in **Settings > Budget**.
+  - **App cap vs Google billing:** Jobhunt's own monthly USD cap (e.g. `$5.00/month` in **Settings > Budget**) only tracks local spend inside the app and is completely separate from Google's billing balance or quota. When Gemini fails with 402 or 429, Health, `jobhunt doctor`, and `morning-check` report it clearly while local features and deterministic tailoring keep working at $0.
 
 ---
 
@@ -106,14 +122,7 @@ jobhunt upgrade
 
 ## 8. Reporting Bugs & Getting Help
 
-If you run into any error, unexpected behavior, or crash:
-
-1. Generate a shareable, scrubbed diagnostic report:
-   ```bash
-   jobhunt doctor --report
-   ```
-   This creates `doctor_report.txt`. The report is automatically scrubbed of all secrets, emails, phone numbers, and resume content.
-2. Open an issue on GitHub attaching `doctor_report.txt` and using the [Bug Report Template](.github/ISSUE_TEMPLATE/bug_report.md).
+If something looks wrong, run `jobhunt doctor --report` and send the generated `doctor_report.txt` file. The report is automatically scrubbed of all secrets, API keys, emails, phone numbers, home paths, and personal resume text, making it safe to share on GitHub issues (using the [Bug Report Template](.github/ISSUE_TEMPLATE/bug_report.md)) or with the maintainer.
 
 ---
 

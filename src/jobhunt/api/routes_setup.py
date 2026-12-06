@@ -37,7 +37,7 @@ class SetupStateModel(BaseModel):
 
 
 VALID_SETUP_STEPS = {
-    "welcome", "gemini", "budget", "resumes", "facts",
+    "welcome", "gemini", "budget", "resumes", "facts", "projects",
     "profile", "sources", "schedule", "gmail", "finish", "done",
 }
 
@@ -76,10 +76,42 @@ def update_setup_step(body: UpdateStepRequest, request: Request, db: WriteDb) ->
 
 
 @router.post("/setup/complete", response_model=SetupStateModel)
-def complete_setup(request: Request, db: WriteDb) -> dict[str, Any]:
+def complete_setup(request: Request, db: WriteDb, config: ConfigDep) -> dict[str, Any]:
+    was_completed = bool(get_setup_state(db)["completed"])
     res = set_setup_state(db, completed=True, step="done")
     res["demo_mode"] = getattr(request.app.state, "demo_mode", False)
+    if not res["demo_mode"]:
+        _apply_fresh_profile_tailoring(request, db, config, setup_was_completed=was_completed)
     return res
+
+
+def _apply_fresh_profile_tailoring(request: Request, db: WriteDb, config: Any, *, setup_was_completed: bool) -> None:
+    """A brand-new profile starts in the tailoring mode that passed the v18b gate (never touches an existing profile).
+
+    Best effort: finishing setup must never fail because of this.
+    """
+    try:
+        from jobhunt.api.routes_settings import reload_tailoring
+        from jobhunt.settings.storage import write_settings_file
+        from jobhunt.tailoring.dynamic.defaults import decide_fresh_default
+        from jobhunt.tailoring.dynamic.engine import support_report
+        from jobhunt.tailoring.service import make_tailor
+
+        if config.tailoring.fresh_profile_mode != "dynamic":
+            return
+        tailor, client = make_tailor(db, config, use_llm=False)
+        try:
+            support = support_report(tailor)
+        finally:
+            if client is not None:
+                client.close()
+        decision = decide_fresh_default(config, db, setup_was_completed=setup_was_completed, support=support)
+        logger.info("fresh-profile tailoring mode: %s (%s)", decision.mode or "unchanged", decision.reason)
+        if decision.mode:
+            write_settings_file({"tailoring": {"mode": decision.mode}}, config.project_root, data_dir=config.data_dir)
+            reload_tailoring(request, config)
+    except Exception:  # noqa: BLE001 - never block the wizard
+        logger.warning("could not apply the fresh-profile tailoring default", exc_info=True)
 
 
 @router.post("/setup/restart", response_model=SetupStateModel)

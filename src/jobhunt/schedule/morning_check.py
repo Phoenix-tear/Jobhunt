@@ -191,6 +191,13 @@ def run_morning_check(
         attention_reasons.append(
             f"Budget forecast warning: projected spend (${forecast.projected_month_usd:.2f}) exceeds cap (${forecast.cap_usd:.2f})"
         )
+    from jobhunt.matching.gemini_status import get_gemini_billing_status
+    billing = get_gemini_billing_status(connection, config, now)
+    if billing.status == "ok":
+        lines.append("   Gemini Billing      : OK")
+    else:
+        lines.append(f"   Gemini Billing      : {billing.label} — {billing.message}")
+        attention_reasons.append(f"Gemini {billing.label}: {billing.message}")
     lines.append("")
 
     # 3. System & Ollama Reachability

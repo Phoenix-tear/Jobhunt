@@ -78,62 +78,64 @@ export function AddJobForm() {
   }
 
   const inputClass =
-    'mt-1 block w-full rounded-md border border-stone-300 bg-white px-2.5 py-1.5 text-sm dark:border-stone-700 dark:bg-stone-900'
+    'mt-1 block w-full rounded-md border border-border bg-surface px-2.5 py-1.5 text-sm text-text focus:ring-2 focus:ring-focus-ring focus:outline-none'
 
   return (
-    <details className="rounded-lg border border-stone-200 bg-white dark:border-stone-800 dark:bg-stone-900">
-      <summary className="cursor-pointer select-none px-4 py-2.5 text-sm font-medium">Add a job by URL</summary>
-      <form onSubmit={(event) => void submit(event)} className="space-y-3 border-t border-stone-200 px-4 py-3 dark:border-stone-800" noValidate>
-        <p className="text-xs text-stone-500">
+    <details className="rounded-xl border border-border bg-surface text-text shadow-xs">
+      <summary className="cursor-pointer select-none px-4 py-2.5 text-sm font-semibold text-text hover:bg-surface-raised transition-colors rounded-xl">
+        Add a job by URL
+      </summary>
+      <form onSubmit={(event) => void submit(event)} className="space-y-3 border-t border-border px-4 py-3" noValidate>
+        <p className="text-xs text-text-muted">
           For a job you found somewhere else. The link is only stored, never opened. If it is a Greenhouse, Lever, Ashby, Workable,
           SmartRecruiters or Recruitee link, the posting itself can also be fetched from that board.
         </p>
         <div className="grid gap-3 sm:grid-cols-2">
-          <label className="block text-sm sm:col-span-2">
+          <label className="block text-sm font-medium text-text sm:col-span-2">
             Apply URL
             <input type="url" value={url} onChange={(event) => setUrl(event.target.value)} placeholder="https://…" className={inputClass} required />
           </label>
-          <label className="block text-sm">
+          <label className="block text-sm font-medium text-text">
             Job title
             <input value={title} onChange={(event) => setTitle(event.target.value)} maxLength={200} className={inputClass} required />
           </label>
-          <label className="block text-sm">
+          <label className="block text-sm font-medium text-text">
             Company
             <input value={company} onChange={(event) => setCompany(event.target.value)} maxLength={200} className={inputClass} required />
           </label>
-          <label className="block text-sm sm:col-span-2">
-            Location <span className="text-stone-400">(optional)</span>
+          <label className="block text-sm font-medium text-text sm:col-span-2">
+            Location <span className="text-text-muted font-normal">(optional)</span>
             <input value={location} onChange={(event) => setLocation(event.target.value)} maxLength={200} className={inputClass} />
           </label>
-          <label className="block text-sm sm:col-span-2">
-            Description <span className="text-stone-400">(optional, plain text)</span>
+          <label className="block text-sm font-medium text-text sm:col-span-2">
+            Description <span className="text-text-muted font-normal">(optional, plain text)</span>
             <textarea value={description} onChange={(event) => setDescription(event.target.value)} rows={4} className={inputClass} />
           </label>
         </div>
-        <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
-          <label className="flex items-center gap-2">
-            <input type="checkbox" className="size-4 accent-brand-700" checked={fetchFromAts} onChange={(event) => setFetchFromAts(event.target.checked)} />
-            Fetch the posting if it is on a supported job board
+        <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm text-text">
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" className="size-4 accent-accent" checked={fetchFromAts} onChange={(event) => setFetchFromAts(event.target.checked)} />
+            <span>Fetch the posting if it is on a supported job board</span>
           </label>
-          <label className="flex items-center gap-2">
-            <input type="checkbox" className="size-4 accent-brand-700" checked={saveToTracker} onChange={(event) => setSaveToTracker(event.target.checked)} />
-            Also put it on my board
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" className="size-4 accent-accent" checked={saveToTracker} onChange={(event) => setSaveToTracker(event.target.checked)} />
+            <span>Also put it on my board</span>
           </label>
         </div>
         {error ? (
-          <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">
+          <p role="alert" className="text-sm font-semibold text-on-danger-soft">
             {error}
           </p>
         ) : null}
         {result ? (
-          <p role="status" className="text-sm text-emerald-700 dark:text-emerald-300">
+          <p role="status" className="text-sm font-semibold text-success">
             {result}
           </p>
         ) : null}
         <button
           type="submit"
           disabled={add.isPending}
-          className="rounded-md bg-brand-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-800 disabled:opacity-60"
+          className="rounded-md bg-accent px-3 py-1.5 text-sm font-semibold text-on-accent hover:opacity-90 disabled:opacity-50 cursor-pointer transition-colors shadow-xs focus-visible:ring-2 focus-visible:ring-focus-ring"
         >
           {add.isPending ? 'Adding…' : 'Add job'}
         </button>

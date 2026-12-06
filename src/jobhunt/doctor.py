@@ -386,38 +386,72 @@ class SystemDoctor:
             )
 
         last4 = resolved.key[-4:] if len(resolved.key) >= 4 else "…"
+        billing = self._gemini_billing_status()
         if self.online:
-            import httpx
+            from jobhunt.matching.gemini import GeminiClient, GeminiError, explain_gemini_error
+
             try:
-                url = f"https://generativelanguage.googleapis.com/v1beta/models?key={resolved.key}"
-                resp = httpx.get(url, timeout=5)
-                if resp.status_code == 200:
+                with GeminiClient(resolved.key, self.config.gemini) as client:   # key in a header, never in a URL
+                    count = len(client.list_models())
+                if billing.status != "ok":
                     return DoctorCheck(
                         id="gemini_key",
                         name="Gemini API Key",
-                        status="pass",
-                        message=f"Found in {resolved.source} (verified online, ...{last4})",
+                        status="warn",
+                        message=f"Found in {resolved.source} ({count} models, ...{last4}); {billing.label}",
+                        hint=billing.message,
                     )
                 return DoctorCheck(
                     id="gemini_key",
                     name="Gemini API Key",
-                    status="warn",
-                    message=f"Found in {resolved.source} but API returned status {resp.status_code}",
-                    hint="Verify your key at https://aistudio.google.com",
+                    status="pass",
+                    message=f"Found in {resolved.source} (verified online, {count} models, ...{last4}); billing: OK",
                 )
-            except Exception as exc:
+            except GeminiError as error:
                 return DoctorCheck(
                     id="gemini_key",
                     name="Gemini API Key",
                     status="warn",
-                    message=f"Found in {resolved.source} but could not verify online: {exc}",
+                    message=f"Found in {resolved.source} but Gemini said: {explain_gemini_error(error)[1]}",
+                    hint="Verify your key at https://aistudio.google.com",
                 )
+            except Exception:  # noqa: BLE001 - the message must never carry a URL or key
+                return DoctorCheck(
+                    id="gemini_key",
+                    name="Gemini API Key",
+                    status="warn",
+                    message=f"Found in {resolved.source} but could not verify online",
+                )
+        if billing.status != "ok":
+            return DoctorCheck(
+                id="gemini_key",
+                name="Gemini API Key",
+                status="warn",
+                message=f"Found in {resolved.source} (key ends in ...{last4}); {billing.label}",
+                hint=billing.message,
+            )
         return DoctorCheck(
             id="gemini_key",
             name="Gemini API Key",
             status="pass",
-            message=f"Found in {resolved.source} (key ends in ...{last4})",
+            message=f"Found in {resolved.source} (key ends in ...{last4}); billing: OK",
         )
+
+    def _gemini_billing_status(self):
+        from jobhunt.matching.gemini_status import GeminiBillingStatus, get_gemini_billing_status
+
+        db_path = self.config.database_file
+        if not db_path.is_file():
+            return GeminiBillingStatus(status="ok", label="OK", message="OK")
+        try:
+            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2.0)
+            conn.row_factory = sqlite3.Row
+            try:
+                return get_gemini_billing_status(conn, self.config)
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            return GeminiBillingStatus(status="ok", label="OK", message="OK")
 
     def check_sqlite_fts5(self) -> DoctorCheck:
         try:

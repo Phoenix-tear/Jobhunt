@@ -36,13 +36,18 @@ def parse_env_file(path: Path) -> dict[str, str]:
 
 
 def load_secrets(project_root: Path, environ: Mapping[str, str] | None = None) -> dict[str, str]:
-    """`.env` values, overridden by .secrets/ and real environment variables; empty values are dropped."""
-    merged = parse_env_file(project_root / ".env")
+    """`.env` values overridden by real environment variables; empty values are dropped.
+
+    GEMINI_API_KEY always comes from `resolve_gemini_key` (one documented precedence: the key saved in Settings
+    under `.secrets/` wins over the environment, `.env` and the config files), so the web server, the CLI and
+    scheduled tasks can never disagree about which key is in use.
+    """
     from jobhunt.settings.secrets import resolve_gemini_key
 
-    resolved = resolve_gemini_key(project_root)
+    effective_environ = os.environ if environ is None else environ
+    merged = parse_env_file(project_root / ".env")
+    merged.update(effective_environ)
+    resolved = resolve_gemini_key(project_root, effective_environ)
     if resolved.key:
         merged["GEMINI_API_KEY"] = resolved.key
-
-    merged.update(os.environ if environ is None else environ)
     return {key: value for key, value in merged.items() if value}

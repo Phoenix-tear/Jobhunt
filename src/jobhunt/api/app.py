@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from typing import Any
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -36,6 +37,7 @@ from jobhunt.api import (
     routes_jobs,
     routes_learning,
     routes_profile,
+    routes_projects,
     routes_resumes,
     routes_resumes_base,
     routes_settings,
@@ -169,6 +171,7 @@ def create_app(
     app.include_router(routes_settings.router)
     app.include_router(routes_profile.router)
     app.include_router(routes_facts.router)
+    app.include_router(routes_projects.router)
     app.include_router(routes_resumes_base.router)
     app.include_router(routes_jobs.router)
     app.include_router(routes_applications.router)

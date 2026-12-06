@@ -9,11 +9,12 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from jobhunt.api.database import ConfigDep, ReadDb, WriteDb
 from jobhunt.db import transaction
 from jobhunt.profile_terms import DOWNLOAD_NAME
+from jobhunt.tailoring.dynamic.yardstick import shared_coverage
 from jobhunt.tailoring.service import engine_name, make_tailor
 from jobhunt.timeutil import to_iso, utc_now
 
@@ -27,6 +28,17 @@ class TailorRequest(BaseModel):
     rephrase: bool | None = None
     use_llm: bool = True
     force: bool = False
+    mode: Literal["classic", "dynamic"] | None = None      # None: the setting tailoring.mode decides
+    locks: list[str] = Field(default_factory=list, max_length=200)       # dynamic only: fact ids that must appear
+    excludes: list[str] = Field(default_factory=list, max_length=200)    # dynamic only: fact ids that must not appear
+
+
+class CompareRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    base: Literal["ai", "fullstack", "backend"] | None = None
+    locks: list[str] = Field(default_factory=list, max_length=200)
+    excludes: list[str] = Field(default_factory=list, max_length=200)
 
 
 class ApproveRequest(BaseModel):
@@ -134,7 +146,8 @@ def tailor_job(job_id: int, payload: TailorRequest, db: WriteDb, config: ConfigD
     tailor, client = make_tailor(db, config, use_llm=payload.use_llm)
     try:
         result = tailor.tailor(job_id, base=payload.base, rephrase=payload.rephrase, use_llm=payload.use_llm,
-                               force=payload.force)
+                               force=payload.force, mode=payload.mode, locks=frozenset(payload.locks),
+                               excludes=frozenset(payload.excludes))
     except LookupError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     finally:
@@ -229,3 +242,91 @@ def status(db: ReadDb, config: ConfigDep) -> dict[str, Any]:
         "validator_rejections": row["fallbacks"], "failed": row["failed"], "llm_runs": llm_runs,
         "validator_failure_rate": round(row["fallbacks"] / llm_runs, 3) if llm_runs else 0.0,
     }
+
+
+# --- dynamic mode (v18b) ----------------------------------------------------------------------------------------------
+
+GAP_NOTE = "The resume will not claim a requirement until an approved fact supports it. Add a fact to change that."
+
+
+@router.get("/tailoring/dynamic-support", summary="Whether dynamic tailoring can use each base resume, and why not")
+def dynamic_support(db: ReadDb, config: ConfigDep) -> dict[str, Any]:
+    from jobhunt.tailoring.dynamic.engine import support_report
+
+    tailor, client = make_tailor(db, config, use_llm=False)
+    try:
+        return {"mode": config.tailoring.mode, "bases": support_report(tailor)}
+    finally:
+        if client is not None:
+            client.close()
+
+
+@router.get("/jobs/{job_id}/evidence-gaps", summary="Requirements of this job that no approved fact shows")
+def evidence_gaps(job_id: int, db: ReadDb, config: ConfigDep, base: str | None = None) -> dict[str, Any]:
+    from jobhunt.tailoring.dynamic.engine import preview_gaps
+    from jobhunt.tailoring.engine import job_from_db
+
+    if db.execute("SELECT 1 FROM jobs WHERE id = ?", (job_id,)).fetchone() is None:
+        raise HTTPException(status_code=404, detail="job not found")
+    tailor, client = make_tailor(db, config, use_llm=False)
+    try:
+        job = job_from_db(db, job_id)
+        authoritative = config.profiles.authoritative
+        base_name = base or (job.recommended if job.recommended in tailor.bases.docs else None) or \
+            (authoritative if authoritative in tailor.bases.docs else next(iter(tailor.bases.docs), ""))
+        if base_name not in tailor.bases.docs:
+            return {"ready": False, "reasons": ["no base resume found"], "gaps": [], "note": GAP_NOTE}
+        return {**preview_gaps(tailor, job, base_name), "note": GAP_NOTE}
+    finally:
+        if client is not None:
+            client.close()
+
+
+def _compare_summary(result: Any, label: str, title: str, description: str) -> dict[str, Any]:
+    """One side of a comparison. `coverage` uses the same job weights for both sides; `own_coverage` is the engine's own figure."""
+    plan = result.plan or {}
+    return {
+        "engine": label, "status": result.status, "pages": result.pages, "fill": round(result.fill, 3),
+        "validator_ok": bool((result.validation or {}).get("ok")), "message": result.message,
+        "coverage": shared_coverage(result.tex, title, description),
+        "own_coverage": plan.get("coverage_weighted"), "projects": plan.get("projects_shown", []),
+        "bullets": plan.get("bullets_output"), "missing": plan.get("missing", []),
+        "has_pdf": bool(result.pdf_path and Path(result.pdf_path).is_file()),
+        "pdf": f"/api/tailoring/compare/{result.job_id}/{label}/pdf" if result.pdf_path else None,
+    }
+
+
+@router.post("/jobs/{job_id}/tailor/compare", summary="Classic and dynamic side by side (nothing is stored)")
+def compare(job_id: int, payload: CompareRequest, db: WriteDb, config: ConfigDep) -> dict[str, Any]:
+    """Builds both versions as dry runs into data/tailored/_compare/<job>/ (no database row, no R-number, no model call)."""
+    row = db.execute("SELECT title, description_text FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="job not found")
+    title, description = row["title"] or "", row["description_text"] or ""
+    tailor, client = make_tailor(db, config, use_llm=False)
+    root = config.resolve_path("data/tailored") / "_compare" / str(job_id)
+    out: dict[str, Any] = {"job_id": job_id}
+    try:
+        for label in ("classic", "dynamic"):
+            folder = root / label
+            folder.mkdir(parents=True, exist_ok=True)
+            try:
+                result = tailor.tailor(job_id, base=payload.base, use_llm=False, dry_run_dir=folder, mode=label,
+                                       locks=frozenset(payload.locks), excludes=frozenset(payload.excludes))
+            except LookupError as error:
+                out[label] = {"engine": label, "status": "unavailable", "message": str(error), "has_pdf": False, "pdf": None}
+                continue
+            out[label] = _compare_summary(result, label, title, description)
+    finally:
+        if client is not None:
+            client.close()
+    return out
+
+
+@router.get("/tailoring/compare/{job_id}/{side}/pdf", summary="A compare PDF (classic or dynamic)")
+def compare_pdf(job_id: int, side: Literal["classic", "dynamic"], config: ConfigDep) -> FileResponse:
+    folder = config.resolve_path("data/tailored") / "_compare" / str(job_id) / side
+    found = next(iter(sorted(folder.glob("*/resume.pdf"))), None) if folder.is_dir() else None
+    if found is None:
+        raise HTTPException(status_code=404, detail="no compare PDF yet: run the comparison first")
+    return FileResponse(found, media_type="application/pdf", headers={"Content-Disposition": "inline"})

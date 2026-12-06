@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react'
 
-type ToastKind = 'error' | 'info'
+type ToastKind = 'error' | 'info' | 'success' | 'warning'
 export interface ToastAction {
   label: string
   onClick: () => void
@@ -42,34 +42,44 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     <ToastContext.Provider value={api}>
       {children}
       <div className="pointer-events-none fixed inset-x-0 bottom-4 z-50 flex flex-col items-center gap-2 px-4" aria-live="polite">
-        {items.map((item) => (
-          <div
-            key={item.id}
-            role={item.kind === 'error' ? 'alert' : 'status'}
-            className={`pointer-events-auto flex max-w-xl items-start gap-3 rounded-lg border px-4 py-3 text-sm shadow-lg ${
-              item.kind === 'error'
-                ? 'border-rose-300 bg-rose-50 text-rose-900 dark:border-rose-800 dark:bg-rose-950 dark:text-rose-100'
-                : 'border-stone-300 bg-white text-stone-900 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-100'
-            }`}
-          >
-            <span className="break-words">{item.message}</span>
-            {item.action ? (
+        {items.map((item) => {
+          const styles = {
+            error: 'border-danger/40 bg-danger-soft text-on-danger-soft',
+            warning: 'border-warning/40 bg-warning-soft text-on-warning-soft',
+            success: 'border-success/40 bg-success-soft text-on-success-soft',
+            info: 'border-border bg-surface text-text',
+          }
+
+          return (
+            <div
+              key={item.id}
+              role={item.kind === 'error' ? 'alert' : 'status'}
+              className={`pointer-events-auto flex max-w-xl items-start gap-3 rounded-lg border px-4 py-3 text-sm shadow-lg ${styles[item.kind]}`}
+            >
+              <span className="break-words font-medium">{item.message}</span>
+              {item.action ? (
+                <button
+                  type="button"
+                  className="ml-auto shrink-0 rounded border border-current px-2 py-0.5 text-xs font-semibold hover:opacity-80 transition-opacity focus-visible:ring-2 focus-visible:ring-focus-ring cursor-pointer"
+                  onClick={() => {
+                    item.action?.onClick()
+                    dismiss(item.id)
+                  }}
+                >
+                  {item.action.label}
+                </button>
+              ) : null}
               <button
                 type="button"
-                className="ml-auto shrink-0 rounded border border-current px-2 py-0.5 text-xs font-semibold"
-                onClick={() => {
-                  item.action?.onClick()
-                  dismiss(item.id)
-                }}
+                onClick={() => dismiss(item.id)}
+                className="shrink-0 text-xs font-medium underline opacity-80 hover:opacity-100 cursor-pointer focus-visible:ring-2 focus-visible:ring-focus-ring"
+                aria-label="Dismiss message"
               >
-                {item.action.label}
+                Dismiss
               </button>
-            ) : null}
-            <button type="button" onClick={() => dismiss(item.id)} className="shrink-0 text-xs font-medium underline" aria-label="Dismiss message">
-              Dismiss
-            </button>
-          </div>
-        ))}
+            </div>
+          )
+        })}
       </div>
     </ToastContext.Provider>
   )

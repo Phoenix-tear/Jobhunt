@@ -132,7 +132,7 @@ describe('v12 Settings Page', () => {
     expect(await screen.findByText(/Built React interface/i)).toBeInTheDocument()
 
     // Toggle tick
-    const checkbox = screen.getByRole('checkbox')
+    const checkbox = screen.getByRole('checkbox', { name: /Use fact fact-1/ })
     expect(checkbox).toBeChecked()
     fireEvent.click(checkbox)
     await waitFor(() => {

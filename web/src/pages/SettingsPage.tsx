@@ -1,6 +1,10 @@
 import { useState, useEffect } from 'react'
 import { useSearchParams, useNavigate, Link } from 'react-router-dom'
 import { requestJson } from '../api/client'
+import { GeminiTab } from './settings/GeminiTab'
+import { ResumesTab } from './settings/ResumesTab'
+import { FactsTab } from './settings/FactsTab'
+import { TailoringTab } from './settings/TailoringTab'
 
 const SETTINGS_TABS = [
   { id: 'gemini', label: 'Gemini' },
@@ -8,6 +12,7 @@ const SETTINGS_TABS = [
   { id: 'profile', label: 'Profile' },
   { id: 'resumes', label: 'Resumes' },
   { id: 'facts', label: 'Facts' },
+  { id: 'tailoring', label: 'Tailoring' },
   { id: 'summaries', label: 'Summaries & Answers' },
   { id: 'sources', label: 'Sources' },
   { id: 'schedule', label: 'Schedule' },
@@ -23,11 +28,7 @@ export function SettingsPage() {
   const [loading, setLoading] = useState(false)
   const [message, setMessage] = useState<{ text: string; tone: 'ok' | 'err' } | null>(null)
 
-  // 1. Gemini state
-  const [secretInfo, setSecretInfo] = useState<{ present: boolean; last4: string }>({ present: false, last4: '' })
-  const [newKey, setNewKey] = useState('')
-  const [showKey, setShowKey] = useState(false)
-  const [keyTest, setKeyTest] = useState<any>(null)
+  // 1. Gemini state (the tab loads and owns the key status; this page only needs the model list)
   const [modelsData, setModelsData] = useState<any>(null)
 
   // 2. Budget state
@@ -42,34 +43,18 @@ export function SettingsPage() {
   const [selectedFamilies, setSelectedFamilies] = useState<string[]>(['fullstack', 'ai_ml'])
   const [educationStage, setEducationStage] = useState('undergraduate')
 
-  // 4. Resumes state
-  const [bases, setBases] = useState<any[]>([])
-  const [uploadingResume, setUploadingResume] = useState(false)
-  const [uploadDiag, setUploadDiag] = useState<any>(null)
-
-  // 5. Facts state
-  const [facts, setFacts] = useState<any[]>([])
-  const [editingFactId, setEditingFactId] = useState<string | null>(null)
-  const [editingFactText, setEditingFactText] = useState('')
-
   // 6. Summaries & Answers state
-  const [summaries, setSummaries] = useState<Record<string, string>>({})
+  const [variants, setVariants] = useState<{ id: string; title: string; text: string; ticked: boolean }[]>([])
   const [answers, setAnswers] = useState<Record<string, any>>({})
+  const [answerEdits, setAnswerEdits] = useState<Record<string, string>>({})
 
-  // 7. Sources state
-  const [sources, setSources] = useState<Record<string, boolean>>({
-    simplify: true,
-    openroles: true,
-    startup_jobs: true,
-    ashby: true,
-    greenhouse: true,
-    lever: true,
-    workable: true,
-    smartrecruiters: true,
-  })
+  // 7. Sources state (real names and flags come from the server)
+  const [sources, setSources] = useState<Record<string, boolean>>({})
 
   // 8. Schedule state
   const [scheduleData, setScheduleData] = useState<any>(null)
+  const [ingestTimes, setIngestTimes] = useState('')
+  const [matchTime, setMatchTime] = useState('')
 
   // 9. Gmail state
   const [gmailStatus, setGmailStatus] = useState<any>(null)
@@ -82,7 +67,7 @@ export function SettingsPage() {
   const [restoreTimestamp, setRestoreTimestamp] = useState('')
 
   const setTab = (id: string) => {
-    setSearchParams({ tab: id })
+    setSearchParams({ tab: id }, { preventScrollReset: true })
     setMessage(null)
   }
 
@@ -91,17 +76,22 @@ export function SettingsPage() {
   }, [])
 
   const loadAll = () => {
-    // Load Gemini info
-    requestJson<{ gemini_key: { present: boolean; last4: string } }>('/api/settings/secrets-status')
-      .then((res) => setSecretInfo(res.gemini_key || { present: false, last4: '' }))
-      .catch(() => {})
-
-    // Load models
     requestJson<any>('/api/settings/models')
       .then((res) => setModelsData(res))
       .catch(() => {})
 
-    // Load budget
+    // Sources, profile preferences: the single stored place is data/settings.yaml (via /api/settings)
+    requestJson<any>('/api/settings')
+      .then((res) => {
+        const flags: Record<string, boolean> = {}
+        for (const [name, value] of Object.entries(res.sources || {})) flags[name] = Boolean((value as any)?.enabled ?? true)
+        setSources(flags)
+        const prefs = res.stored_overrides?.ui?.profile_preferences
+        if (prefs?.role_families) setSelectedFamilies(prefs.role_families)
+        if (prefs?.education_stage) setEducationStage(prefs.education_stage)
+      })
+      .catch(() => {})
+
     requestJson<any>('/api/settings/budget')
       .then((res) => {
         setBudgetView(res)
@@ -114,32 +104,24 @@ export function SettingsPage() {
       })
       .catch(() => {})
 
-    // Load presets & bases
     requestJson<{ presets: any[] }>('/api/profile/role-families/presets')
       .then((res) => setFamilyPresets(res.presets || []))
       .catch(() => {})
 
-    requestJson<{ bases: any[] }>('/api/resumes/bases')
-      .then((res) => setBases(res.bases || []))
+    requestJson<any>('/api/profile/application-answers')
+      .then((res) => setAnswers(res && typeof res === 'object' ? res : {}))
       .catch(() => {})
 
-    // Load facts
-    requestJson<{ facts: any[] }>('/api/facts')
-      .then((res) => setFacts(res.facts || []))
+    requestJson<{ variants: any[] }>('/api/profile/summaries')
+      .then((res) => setVariants(res.variants || []))
       .catch(() => {})
 
-    // Load answers & summaries
-    requestJson<{ answers: any }>('/api/profile/answers')
-      .then((res) => setAnswers(res.answers || {}))
-      .catch(() => {})
-
-    requestJson<{ summaries: any }>('/api/profile/summaries')
-      .then((res) => setSummaries(res.summaries || {}))
-      .catch(() => {})
-
-    // Load schedule & gmail
     requestJson<any>('/api/settings/schedule')
-      .then((res) => setScheduleData(res))
+      .then((res) => {
+        setScheduleData(res)
+        setIngestTimes((res.ingest_times || []).join(', '))
+        setMatchTime(res.match_time || '')
+      })
       .catch(() => {})
 
     requestJson<any>('/api/settings/gmail/status')
@@ -147,36 +129,77 @@ export function SettingsPage() {
       .catch(() => {})
   }
 
-  // Gemini Key save
-  const handleSaveGeminiKey = async () => {
-    if (!newKey.trim()) return
+  const saveSettings = async (settings: Record<string, unknown>, okText: string) => {
     setLoading(true)
     try {
-      const res = await requestJson<any>('/api/settings/gemini-key', {
-        method: 'POST',
-        body: JSON.stringify({ key: newKey }),
-      })
-      setSecretInfo(res)
-      setNewKey('')
-      setMessage({ text: 'Gemini API key updated successfully.', tone: 'ok' })
+      await requestJson('/api/settings', { method: 'PUT', body: JSON.stringify({ settings }) })
+      setMessage({ text: okText, tone: 'ok' })
+      loadAll()
     } catch (err: any) {
-      setMessage({ text: err.message || 'Failed to update key', tone: 'err' })
+      setMessage({ text: err.message || 'Could not save', tone: 'err' })
     } finally {
       setLoading(false)
     }
   }
 
-  const handleTestKey = async () => {
+  const handleSaveProfilePrefs = () =>
+    saveSettings(
+      { ui: { profile_preferences: { role_families: selectedFamilies, education_stage: educationStage } } },
+      'Profile preferences saved.',
+    )
+
+  const handleSaveSources = () =>
+    saveSettings(
+      { sources: Object.fromEntries(Object.entries(sources).map(([name, enabled]) => [name, { enabled }])) },
+      'Source switches saved. They apply from the next ingest run.',
+    )
+
+  const handleSaveSchedule = async () => {
     setLoading(true)
-    setKeyTest(null)
     try {
-      const res = await requestJson<any>('/api/settings/test-gemini-key', {
+      await requestJson('/api/settings/schedule', {
         method: 'POST',
-        body: JSON.stringify({ key: newKey }),
+        body: JSON.stringify({
+          ingest_times: ingestTimes.split(/[,\s]+/).filter(Boolean),
+          match_time: matchTime.trim(),
+        }),
       })
-      setKeyTest(res)
+      setMessage({ text: 'Schedule saved. Run `jobhunt schedule-install` again to apply it to the system scheduler.', tone: 'ok' })
+      loadAll()
     } catch (err: any) {
-      setKeyTest({ success: false, error: err.message })
+      setMessage({ text: err.message || 'Could not save the schedule', tone: 'err' })
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleSaveVariants = async () => {
+    setLoading(true)
+    try {
+      await requestJson('/api/profile/summaries', { method: 'POST', body: JSON.stringify({ variants }) })
+      setMessage({ text: 'Summary variants saved.', tone: 'ok' })
+    } catch (err: any) {
+      setMessage({ text: err.message || 'Could not save the summaries', tone: 'err' })
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleSaveAnswers = async () => {
+    const changed: Record<string, unknown> = {}
+    for (const [key, raw] of Object.entries(answerEdits)) {
+      const text = raw.trim()
+      changed[key] = text === 'true' ? true : text === 'false' ? false : text !== '' && !Number.isNaN(Number(text)) ? Number(text) : text
+    }
+    if (Object.keys(changed).length === 0) return
+    setLoading(true)
+    try {
+      await requestJson('/api/profile/application-answers', { method: 'PUT', body: JSON.stringify(changed) })
+      setAnswerEdits({})
+      setMessage({ text: 'Application answers saved.', tone: 'ok' })
+      loadAll()
+    } catch (err: any) {
+      setMessage({ text: err.message || 'Could not save the answers', tone: 'err' })
     } finally {
       setLoading(false)
     }
@@ -201,72 +224,6 @@ export function SettingsPage() {
       setMessage({ text: err.message || 'Failed to save budget', tone: 'err' })
     } finally {
       setLoading(false)
-    }
-  }
-
-  // Resume upload
-  const handleUploadResume = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-    setUploadingResume(true)
-    setUploadDiag(null)
-    const formData = new FormData()
-    formData.append('file', file)
-    formData.append('base_id', file.name.replace(/\.tex$/i, ''))
-    try {
-      const res = await requestJson<any>('/api/resumes/upload', {
-        method: 'POST',
-        body: formData,
-      })
-      setUploadDiag(res.validation)
-      loadAll()
-      setMessage({ text: 'Resume uploaded and validated.', tone: 'ok' })
-    } catch (err: any) {
-      setMessage({ text: err.message || 'Upload failed', tone: 'err' })
-    } finally {
-      setUploadingResume(false)
-    }
-  }
-
-  // Facts handlers
-  const handleToggleFact = async (id: string, currentTicked: boolean) => {
-    try {
-      await requestJson('/api/facts/tick', {
-        method: 'POST',
-        body: JSON.stringify({ fact_ids: [id], ticked: !currentTicked }),
-      })
-      setFacts((prev) => prev.map((f) => (f.id === id ? { ...f, ticked: !currentTicked } : f)))
-    } catch (err: any) {
-      setMessage({ text: err.message, tone: 'err' })
-    }
-  }
-
-  const handleBulkToggle = async (ticked: boolean) => {
-    try {
-      await requestJson('/api/facts/bulk-tick', {
-        method: 'POST',
-        body: JSON.stringify({ ticked }),
-      })
-      setFacts((prev) => prev.map((f) => ({ ...f, ticked })))
-    } catch (err: any) {
-      setMessage({ text: err.message, tone: 'err' })
-    }
-  }
-
-  const handleSaveFactEdit = async (id: string) => {
-    if (!editingFactText.trim()) return
-    try {
-      const res = await requestJson<any>('/api/facts/edit', {
-        method: 'POST',
-        body: JSON.stringify({ fact_id: id, text: editingFactText }),
-      })
-      setFacts((prev) =>
-        prev.map((f) => (f.id === id ? { ...f, id: res.new_id, text: res.text, edited: true } : f))
-      )
-      setEditingFactId(null)
-      setMessage({ text: 'Fact updated and re-hashed.', tone: 'ok' })
-    } catch (err: any) {
-      setMessage({ text: err.message, tone: 'err' })
     }
   }
 
@@ -326,19 +283,19 @@ export function SettingsPage() {
   }
 
   return (
-    <div className="mx-auto max-w-[1400px] px-4 py-6">
+    <div className="mx-auto max-w-[1400px] px-4 py-6 text-text">
       <div className="mb-6">
-        <h1 className="text-2xl font-bold tracking-tight">Settings</h1>
-        <p className="text-sm text-stone-500">Configure your local pipeline, models, keys, and preferences</p>
+        <h1 className="text-xl font-bold tracking-tight text-text">Settings</h1>
+        <p className="text-xs text-text-muted mt-0.5">Configure your local pipeline, models, keys, and preferences.</p>
       </div>
 
       {message && (
         <div
           role="alert"
-          className={`mb-6 p-4 rounded-lg text-sm border ${
+          className={`mb-6 p-4 rounded-xl text-sm border shadow-xs ${
             message.tone === 'ok'
-              ? 'bg-emerald-50 text-emerald-900 border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-100 dark:border-emerald-800'
-              : 'bg-rose-50 text-rose-900 border-rose-300 dark:bg-rose-950/40 dark:text-rose-100 dark:border-rose-800'
+              ? 'bg-success-soft text-on-success-soft border-success/40'
+              : 'bg-danger-soft text-on-danger-soft border-danger/40'
           }`}
         >
           {message.text}
@@ -348,28 +305,29 @@ export function SettingsPage() {
       {/* Tabs Layout */}
       <div className="flex flex-col md:flex-row gap-6">
         {/* Tab List */}
-        <nav aria-label="Settings navigation" className="w-full md:w-56 shrink-0 flex md:flex-col gap-1 overflow-x-auto border-b md:border-b-0 md:border-r border-stone-200 dark:border-stone-800 pb-2 md:pb-0 md:pr-4">
+        <nav aria-label="Settings navigation" className="w-full md:w-56 shrink-0 flex flex-wrap md:flex-nowrap md:flex-col items-center md:items-stretch gap-1 border-b md:border-b-0 md:border-r border-border pb-2 md:pb-0 md:pr-4">
           {SETTINGS_TABS.map((tab) => {
             const isActive = activeTab === tab.id
             return (
               <button
                 key={tab.id}
                 type="button"
+                aria-selected={isActive}
                 onClick={() => setTab(tab.id)}
-                className={`text-left px-3 py-2 rounded-md text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                className={`text-left px-3 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer focus-visible:ring-2 focus-visible:ring-focus-ring ${
                   isActive
-                    ? 'bg-brand-600 text-white font-bold shadow-sm'
-                    : 'text-stone-600 dark:text-stone-400 hover:bg-stone-100 dark:hover:bg-stone-800'
+                    ? 'bg-accent text-on-accent font-bold shadow-xs'
+                    : 'text-text-muted hover:bg-surface-raised hover:text-text'
                 }`}
               >
                 {tab.label}
               </button>
             )
           })}
-          <div className="pt-2 my-1 border-t border-stone-200 dark:border-stone-800">
+          <div className="md:pt-2 md:my-1 md:border-t border-border shrink-0">
             <Link
               to="/audit"
-              className="text-left px-3 py-2 rounded-md text-xs font-semibold text-brand-600 dark:text-brand-400 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors block"
+              className="text-left px-3 py-2 rounded-lg text-xs font-semibold text-accent hover:bg-surface-raised transition-colors whitespace-nowrap block"
             >
               Triage Audit →
             </Link>
@@ -377,180 +335,126 @@ export function SettingsPage() {
         </nav>
 
         {/* Tab Content Panels */}
-        <div className="flex-1 min-w-0 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl p-6 shadow-sm">
+        <div className="flex-1 min-w-0 bg-surface border border-border rounded-xl p-6 shadow-xs text-text">
           {/* 1. Gemini */}
-          {activeTab === 'gemini' && (
-            <div className="space-y-6">
-              <div>
-                <h2 className="text-lg font-bold">Gemini API Key & Models</h2>
-                <p className="text-xs text-stone-500 mt-1">
-                  Saved locally under <code>.secrets/gemini_api_key</code> with owner-only ACL permissions.
-                </p>
-              </div>
-
-              <div className="p-4 bg-stone-50 dark:bg-stone-950 rounded-lg border border-stone-200 dark:border-stone-800 flex justify-between items-center text-xs">
-                <div>
-                  <span className="font-semibold text-stone-700 dark:text-stone-300">Current Key: </span>
-                  {secretInfo.present ? (
-                    <span className="font-mono text-emerald-600 dark:text-emerald-400 font-bold ml-1">
-                      Present (ending in {secretInfo.last4})
-                    </span>
-                  ) : (
-                    <span className="text-amber-600 dark:text-amber-400 font-bold ml-1">Not configured</span>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={handleTestKey}
-                  disabled={loading}
-                  className="px-3 py-1.5 border border-stone-300 dark:border-stone-700 rounded text-xs font-medium hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer"
-                >
-                  Test Stored Key
-                </button>
-              </div>
-
-              <div className="space-y-3">
-                <label className="text-xs font-semibold uppercase text-stone-500">Update API Key</label>
-                <div className="flex gap-2">
-                  <input
-                    type={showKey ? 'text' : 'password'}
-                    value={newKey}
-                    onChange={(e) => setNewKey(e.target.value)}
-                    placeholder="Enter new AIzaSy... key"
-                    className="flex-1 p-2 rounded border border-stone-300 dark:border-stone-700 text-xs font-mono bg-white dark:bg-stone-950"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowKey(!showKey)}
-                    className="px-3 py-1.5 border border-stone-300 dark:border-stone-700 rounded text-xs"
-                  >
-                    {showKey ? 'Hide' : 'Show'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleSaveGeminiKey}
-                    disabled={loading || !newKey.trim()}
-                    className="px-4 py-1.5 bg-brand-600 text-white rounded text-xs font-semibold hover:bg-brand-700 disabled:opacity-50 cursor-pointer"
-                  >
-                    Save Key
-                  </button>
-                </div>
-              </div>
-
-              {keyTest && (
-                <div className={`p-3 rounded text-xs border ${keyTest.success ? 'bg-emerald-50 border-emerald-300 text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-100' : 'bg-rose-50 border-rose-300 text-rose-900 dark:bg-rose-950/40 dark:text-rose-100'}`}>
-                  {keyTest.success ? `✓ Test passed! Models: ${keyTest.models?.slice(0, 5).join(', ')}` : `✕ Test failed: ${keyTest.error}`}
-                </div>
-              )}
-
-              {modelsData && (
-                <div className="border-t border-stone-200 dark:border-stone-800 pt-4">
-                  <h3 className="text-xs font-bold uppercase text-stone-500 mb-2">Active Task Models</h3>
-                  <div className="grid grid-cols-2 gap-2 text-xs">
-                    {Object.entries(modelsData.current || {}).map(([task, model]: any) => (
-                      <div key={task} className="p-2 border rounded bg-stone-50 dark:bg-stone-950 flex justify-between">
-                        <span className="capitalize">{task}:</span>
-                        <span className="font-mono font-medium">{String(model)}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
+          {activeTab === 'gemini' && <GeminiTab modelsData={modelsData} onChanged={loadAll} />}
 
           {/* 2. Budget */}
           {activeTab === 'budget' && (
             <div className="space-y-6">
               <div>
-                <h2 className="text-lg font-bold">Usage, Rates & Monthly Budget</h2>
-                <p className="text-xs text-stone-500 mt-1">
+                <h2 className="text-lg font-bold text-text">Usage, Rates &amp; Monthly Budget</h2>
+                <p className="text-xs text-text-muted mt-1">
                   Protected by rate limits and spend caps. Reset happens at 00:00:00 UTC.
                 </p>
               </div>
 
               {budgetView && (
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <div className="p-3 border rounded-lg bg-stone-50 dark:bg-stone-950">
-                    <p className="text-[11px] uppercase text-stone-500">Pipeline Today</p>
-                    <p className="text-xl font-bold mt-1">
+                  <div className="p-3.5 border border-border rounded-xl bg-surface-raised/30">
+                    <p className="text-[11px] uppercase font-semibold text-text-muted">Pipeline Today</p>
+                    <p className="text-xl font-bold font-mono text-text mt-1">
                       {budgetView.usage?.today_calls} / {budgetView.budget?.daily_calls}
                     </p>
                   </div>
-                  <div className="p-3 border rounded-lg bg-stone-50 dark:bg-stone-950">
-                    <p className="text-[11px] uppercase text-stone-500">Interactive Today</p>
-                    <p className="text-xl font-bold mt-1">
-                      {budgetView.usage?.today_interactive} / {budgetView.budget?.interactive_daily_calls}
+                  <div className="p-3.5 border border-border rounded-xl bg-surface-raised/30">
+                    <p className="text-[11px] uppercase font-semibold text-text-muted">Interactive Today</p>
+                    <p className="text-xl font-bold font-mono text-text mt-1">
+                      {budgetView.usage?.interactive_calls ?? 0} / {budgetView.budget?.interactive_daily_calls ?? 40}
                     </p>
                   </div>
-                  <div className="p-3 border rounded-lg bg-stone-50 dark:bg-stone-950">
-                    <p className="text-[11px] uppercase text-stone-500">Today Cost</p>
-                    <p className="text-xl font-bold mt-1">${budgetView.usage?.today_cost_usd?.toFixed(4)}</p>
+                  <div className="p-3.5 border border-border rounded-xl bg-surface-raised/30">
+                    <p className="text-[11px] uppercase font-semibold text-text-muted">Spent Today</p>
+                    <p className="text-xl font-bold font-mono text-text mt-1">
+                      ${(budgetView.usage?.today_cost_usd || 0).toFixed(2)}
+                    </p>
                   </div>
-                  <div className="p-3 border rounded-lg bg-stone-50 dark:bg-stone-950">
-                    <p className="text-[11px] uppercase text-stone-500">Month Spend</p>
-                    <p className="text-xl font-bold mt-1">
-                      ${budgetView.usage?.month_cost_usd?.toFixed(2)} / ${budgetView.budget?.monthly_usd?.toFixed(2)}
+                  <div className="p-3.5 border border-border rounded-xl bg-surface-raised/30">
+                    <p className="text-[11px] uppercase font-semibold text-text-muted">Spent This Month</p>
+                    <p className="text-xl font-bold font-mono text-text mt-1">
+                      ${(budgetView.usage?.month_cost_usd || 0).toFixed(2)} / ${budgetView.budget?.monthly_usd || 0}
                     </p>
                   </div>
                 </div>
               )}
 
-              <div className="space-y-3 border-t border-stone-200 dark:border-stone-800 pt-4">
-                <label className="text-xs font-semibold uppercase text-stone-500">Preset</label>
-                <div className="flex gap-3">
-                  {['free', 'paid', 'custom'].map((p) => (
-                    <button
-                      key={p}
-                      type="button"
-                      onClick={() => setBudgetPreset(p)}
-                      className={`px-4 py-2 rounded-lg border text-xs font-bold capitalize cursor-pointer ${
-                        budgetPreset === p
-                          ? 'border-brand-600 bg-brand-50 text-brand-900 dark:bg-brand-950/40 dark:text-brand-100'
-                          : 'border-stone-200 dark:border-stone-800'
-                      }`}
-                    >
-                      {p}
-                    </button>
-                  ))}
+              <div className="space-y-3">
+                <label className="text-xs font-semibold uppercase text-text-muted">Select Preset</label>
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBudgetPreset('free')
+                      setDailyCalls(15)
+                      setInteractiveCalls(5)
+                      setMonthlyCap(0.0)
+                    }}
+                    className={`p-3.5 rounded-xl border text-left cursor-pointer transition-all shadow-xs focus-visible:ring-2 focus-visible:ring-focus-ring ${
+                      budgetPreset === 'free'
+                        ? 'border-accent bg-accent-soft text-on-accent-soft font-bold'
+                        : 'border-border bg-surface text-text hover:bg-surface-raised'
+                    }`}
+                  >
+                    <div className="font-bold">Free Tier ($0/mo)</div>
+                    <div className="text-xs mt-1 opacity-90">15 pipeline calls/day, 5 interactive calls/day, free embedding models.</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBudgetPreset('paid')
+                      setDailyCalls(40)
+                      setInteractiveCalls(20)
+                      setMonthlyCap(5.0)
+                    }}
+                    className={`p-3.5 rounded-xl border text-left cursor-pointer transition-all shadow-xs focus-visible:ring-2 focus-visible:ring-focus-ring ${
+                      budgetPreset === 'paid'
+                        ? 'border-accent bg-accent-soft text-on-accent-soft font-bold'
+                        : 'border-border bg-surface text-text hover:bg-surface-raised'
+                    }`}
+                  >
+                    <div className="font-bold">Paid Tier ($5/mo cap)</div>
+                    <div className="text-xs mt-1 opacity-90">40 pipeline calls/day, 20 interactive calls/day, deeper tailoring.</div>
+                  </button>
                 </div>
+              </div>
 
-                <div className="grid grid-cols-3 gap-3 pt-2">
+              <div className="border-t border-border pt-4 space-y-3">
+                <h3 className="text-xs font-bold uppercase text-text-muted">Custom Rate Limits</h3>
+                <div className="grid grid-cols-3 gap-3">
                   <div>
-                    <label className="text-xs text-stone-500">Pipeline Calls / Day</label>
+                    <label className="text-xs text-text-muted block mb-1">Daily Pipeline Calls</label>
                     <input
                       type="number"
                       value={dailyCalls}
                       onChange={(e) => setDailyCalls(Number(e.target.value))}
-                      className="w-full mt-1 p-2 rounded border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-950 text-xs"
+                      className="w-full p-2 border border-border rounded-md text-xs font-mono bg-surface text-text focus-visible:ring-2 focus-visible:ring-focus-ring"
                     />
                   </div>
                   <div>
-                    <label className="text-xs text-stone-500">Interactive Calls / Day</label>
+                    <label className="text-xs text-text-muted block mb-1">Daily Interactive Calls</label>
                     <input
                       type="number"
                       value={interactiveCalls}
                       onChange={(e) => setInteractiveCalls(Number(e.target.value))}
-                      className="w-full mt-1 p-2 rounded border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-950 text-xs"
+                      className="w-full p-2 border border-border rounded-md text-xs font-mono bg-surface text-text focus-visible:ring-2 focus-visible:ring-focus-ring"
                     />
                   </div>
                   <div>
-                    <label className="text-xs text-stone-500">Monthly USD Cap</label>
+                    <label className="text-xs text-text-muted block mb-1">Monthly USD Cap</label>
                     <input
                       type="number"
                       step="0.5"
                       value={monthlyCap}
                       onChange={(e) => setMonthlyCap(Number(e.target.value))}
-                      className="w-full mt-1 p-2 rounded border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-950 text-xs"
+                      className="w-full p-2 border border-border rounded-md text-xs font-mono bg-surface text-text focus-visible:ring-2 focus-visible:ring-focus-ring"
                     />
                   </div>
                 </div>
-
                 <button
                   type="button"
                   onClick={handleSaveBudget}
                   disabled={loading}
-                  className="mt-3 px-4 py-2 bg-brand-600 text-white rounded text-xs font-semibold hover:bg-brand-700 cursor-pointer"
+                  className="mt-3 px-4 py-2 bg-accent text-on-accent rounded-md text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer shadow-xs transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring"
                 >
                   Save Budget Settings
                 </button>
@@ -562,35 +466,37 @@ export function SettingsPage() {
           {activeTab === 'profile' && (
             <div className="space-y-6">
               <div>
-                <h2 className="text-lg font-bold">Target Profile & Role Families</h2>
-                <p className="text-xs text-stone-500 mt-1">
+                <h2 className="text-lg font-bold text-text">Target Profile &amp; Role Families</h2>
+                <p className="text-xs text-text-muted mt-1">
                   Customize the roles and parameters jobhunt matches your resumes against.
                 </p>
               </div>
 
               <div>
-                <label className="text-xs font-semibold uppercase text-stone-500 mb-2 block">
+                <label className="text-xs font-semibold uppercase text-text-muted mb-2.5 block">
                   Select Active Role Families
                 </label>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                   {familyPresets.map((p) => {
                     const sel = selectedFamilies.includes(p.id)
                     return (
                       <button
                         key={p.id}
                         type="button"
+                        aria-pressed={sel}
                         onClick={() =>
                           setSelectedFamilies(
                             sel ? selectedFamilies.filter((x) => x !== p.id) : [...selectedFamilies, p.id]
                           )
                         }
-                        className={`p-2.5 text-left rounded border text-xs cursor-pointer ${
+                        className={`p-3 text-left rounded-lg border text-xs cursor-pointer transition-all flex items-center justify-between gap-2 shadow-xs focus-visible:ring-2 focus-visible:ring-focus-ring ${
                           sel
-                            ? 'border-brand-600 bg-brand-50 text-brand-900 dark:bg-brand-950/40 dark:text-brand-100 font-bold'
-                            : 'border-stone-200 dark:border-stone-800'
+                            ? 'border-accent bg-accent-soft text-on-accent-soft font-bold'
+                            : 'border-border bg-surface text-text hover:bg-surface-raised'
                         }`}
                       >
-                        {p.label}
+                        <span>{p.label}</span>
+                        {sel ? <span aria-hidden="true" className="shrink-0 font-bold text-accent">✓</span> : null}
                       </button>
                     )
                   })}
@@ -598,13 +504,13 @@ export function SettingsPage() {
               </div>
 
               <div>
-                <label className="text-xs font-semibold uppercase text-stone-500 mb-2 block">
+                <label className="text-xs font-semibold uppercase text-text-muted mb-2 block">
                   Education Stage
                 </label>
                 <select
                   value={educationStage}
                   onChange={(e) => setEducationStage(e.target.value)}
-                  className="p-2 border rounded text-xs bg-white dark:bg-stone-900 border-stone-300 dark:border-stone-700"
+                  className="p-2 border border-border rounded-md text-xs bg-surface text-text focus-visible:ring-2 focus-visible:ring-focus-ring"
                 >
                   <option value="undergraduate">Undergraduate</option>
                   <option value="masters">Master's</option>
@@ -613,182 +519,102 @@ export function SettingsPage() {
                   <option value="self_taught">Self Taught / Industry Experience</option>
                 </select>
               </div>
+
+              <div>
+                <button
+                  type="button"
+                  onClick={handleSaveProfilePrefs}
+                  disabled={loading}
+                  className="px-4 py-1.5 bg-accent text-on-accent rounded-md text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer shadow-xs focus-visible:ring-2 focus-visible:ring-focus-ring"
+                >
+                  Save profile preferences
+                </button>
+                <p className="mt-2 text-xs text-text-muted">
+                  Saved in data/settings.yaml. Your active matching profile itself lives in data/profile/profile.yaml.
+                </p>
+              </div>
             </div>
           )}
 
           {/* 4. Resumes */}
-          {activeTab === 'resumes' && (
-            <div className="space-y-6">
-              <div>
-                <h2 className="text-lg font-bold">Base Resumes (.tex)</h2>
-                <p className="text-xs text-stone-500 mt-1">
-                  LaTeX templates stored under <code>data/resumes/</code> and compiled with Tectonic.
-                </p>
-              </div>
-
-              <div className="space-y-2">
-                {bases.map((b) => (
-                  <div key={b.id} className="p-3 border rounded-lg flex justify-between items-center text-xs">
-                    <div>
-                      <span className="font-mono font-bold text-stone-800 dark:text-stone-200">{b.id}.tex</span>
-                      <span className="ml-2 text-stone-400">({b.path})</span>
-                    </div>
-                    <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 font-semibold">
-                      Active
-                    </span>
-                  </div>
-                ))}
-              </div>
-
-              <div className="border-t border-stone-200 dark:border-stone-800 pt-4">
-                <label className="text-xs font-semibold uppercase text-stone-500 block mb-2">Upload New Base (.tex)</label>
-                <input
-                  type="file"
-                  accept=".tex"
-                  onChange={handleUploadResume}
-                  disabled={uploadingResume}
-                  className="text-xs"
-                />
-                {uploadDiag && (
-                  <div className="mt-3 p-3 bg-stone-50 dark:bg-stone-950 rounded border text-xs">
-                    {uploadDiag.compile?.success ? '✓ Sandboxed Tectonic compilation succeeded' : 'Compilation notice: PDF engine skipped or offline'}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
+          {activeTab === 'resumes' && <ResumesTab />}
 
           {/* 5. Facts */}
-          {activeTab === 'facts' && (
-            <div className="space-y-6">
-              <div className="flex justify-between items-start">
-                <div>
-                  <h2 className="text-lg font-bold">Extracted Facts Review</h2>
-                  <p className="text-xs text-stone-500 mt-1">
-                    Verified bullets stored in <code>data/profile/facts_tex.md</code>. Only ticked facts are eligible for tailoring.
-                  </p>
-                </div>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleBulkToggle(true)}
-                    className="px-2.5 py-1 text-xs border rounded cursor-pointer"
-                  >
-                    Tick All
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleBulkToggle(false)}
-                    className="px-2.5 py-1 text-xs border rounded cursor-pointer"
-                  >
-                    Untick All
-                  </button>
-                </div>
-              </div>
+          {activeTab === 'facts' && <FactsTab />}
 
-              <div className="max-h-96 overflow-y-auto space-y-2 border p-3 rounded-lg bg-stone-50/50 dark:bg-stone-950/40">
-                {facts.map((fact) => (
-                  <div key={fact.id} className="p-2.5 bg-white dark:bg-stone-900 border rounded flex items-start gap-3 text-xs">
-                    <input
-                      type="checkbox"
-                      checked={fact.ticked}
-                      onChange={() => handleToggleFact(fact.id, fact.ticked)}
-                      className="mt-1 size-4 rounded text-brand-600 cursor-pointer"
-                    />
-                    <div className="flex-1">
-                      {editingFactId === fact.id ? (
-                        <div className="space-y-2">
-                          <textarea
-                            value={editingFactText}
-                            onChange={(e) => setEditingFactText(e.target.value)}
-                            className="w-full p-2 border rounded text-xs bg-white dark:bg-stone-950"
-                            rows={3}
-                          />
-                          <div className="flex gap-2">
-                            <button
-                              type="button"
-                              onClick={() => handleSaveFactEdit(fact.id)}
-                              className="px-3 py-1 bg-brand-600 text-white rounded text-[11px] font-semibold"
-                            >
-                              Save Edit
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setEditingFactId(null)}
-                              className="px-2 py-1 text-stone-500 text-[11px]"
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="flex justify-between items-start">
-                          <div>
-                            <span className="font-mono text-[10px] bg-stone-100 dark:bg-stone-800 px-1 py-0.5 rounded text-stone-500 mr-1.5">
-                              {fact.id}
-                            </span>
-                            <span className="text-stone-800 dark:text-stone-200">{fact.text}</span>
-                            {fact.edited && (
-                              <span className="ml-2 text-[10px] text-brand-600 dark:text-brand-400 font-semibold">
-                                (edited by you)
-                              </span>
-                            )}
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingFactId(fact.id)
-                              setEditingFactText(fact.text)
-                            }}
-                            className="text-stone-400 hover:text-stone-700 text-xs ml-2 cursor-pointer"
-                          >
-                            ✎
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
+          {activeTab === 'tailoring' && <TailoringTab />}
 
           {/* 6. Summaries & Answers */}
           {activeTab === 'summaries' && (
             <div className="space-y-6">
               <div>
-                <h2 className="text-lg font-bold">Profile Summaries & Application Answers</h2>
-                <p className="text-xs text-stone-500 mt-1">
-                  Manage introductory summaries and common question answers.
+                <h2 className="text-lg font-bold text-text">Profile Summaries &amp; Application Answers</h2>
+                <p className="text-xs text-text-muted mt-1">
+                  Summary variants (data/profile/summaries.md) and your answers to common application questions. Nothing here is sent to any model.
                 </p>
               </div>
 
               <div className="space-y-3">
-                <h3 className="text-xs font-bold uppercase text-stone-500">Application Answers</h3>
-                <div className="grid grid-cols-2 gap-3 text-xs">
-                  <div className="p-3 border rounded bg-stone-50 dark:bg-stone-950">
-                    <span className="text-stone-500 block">Work Authorization:</span>
-                    <span className="font-medium">{answers.work_authorization || 'Authorized'}</span>
-                  </div>
-                  <div className="p-3 border rounded bg-stone-50 dark:bg-stone-950">
-                    <span className="text-stone-500 block">Visa Sponsorship:</span>
-                    <span className="font-medium">{answers.sponsorship || 'Not Required'}</span>
-                  </div>
+                <h3 className="text-xs font-bold uppercase text-text-muted">Application Answers</h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  {Object.entries(answers)
+                    .filter(([, value]) => value === null || ['string', 'number', 'boolean'].includes(typeof value))
+                    .map(([key, value]) => (
+                      <label key={key} className="p-3 border border-border rounded-lg bg-surface-raised/30 block">
+                        <span className="text-text-muted block">{key.replace(/_/g, ' ')}</span>
+                        <input
+                          aria-label={key}
+                          className="mt-1 w-full p-1.5 border border-border rounded-md bg-surface text-text text-xs"
+                          value={answerEdits[key] ?? (value === null ? '' : String(value))}
+                          onChange={(e) => setAnswerEdits({ ...answerEdits, [key]: e.target.value })}
+                        />
+                      </label>
+                    ))}
                 </div>
+                <button
+                  type="button"
+                  onClick={handleSaveAnswers}
+                  disabled={loading || Object.keys(answerEdits).length === 0}
+                  className="px-4 py-1.5 bg-accent text-on-accent rounded-md text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer shadow-xs"
+                >
+                  Save answers
+                </button>
               </div>
 
               <div className="space-y-3">
-                <h3 className="text-xs font-bold uppercase text-stone-500">Role Summaries</h3>
-                {Object.keys(summaries).length === 0 ? (
-                  <p className="text-xs text-stone-400">No role family summaries configured yet.</p>
+                <h3 className="text-xs font-bold uppercase text-text-muted">Summary variants</h3>
+                {variants.length === 0 ? (
+                  <p className="text-xs text-text-muted">No summary variants yet.</p>
                 ) : (
                   <div className="space-y-2">
-                    {Object.entries(summaries).map(([fam, sum]) => (
-                      <div key={fam} className="p-3 border rounded text-xs">
-                        <span className="font-semibold block capitalize mb-1">{fam.replace('_', ' ')}</span>
-                        <p className="text-stone-600 dark:text-stone-300">{sum}</p>
+                    {variants.map((variant, index) => (
+                      <div key={variant.id} className="p-3 border border-border rounded-lg bg-surface-raised/20 text-xs space-y-2">
+                        <label className="flex items-center gap-2 font-bold text-text">
+                          <input
+                            type="checkbox"
+                            className="size-4 accent-accent"
+                            checked={variant.ticked}
+                            onChange={(e) => setVariants(variants.map((v, i) => (i === index ? { ...v, ticked: e.target.checked } : v)))}
+                          />
+                          {variant.id} {variant.title}
+                        </label>
+                        <textarea
+                          aria-label={`Summary ${variant.id}`}
+                          rows={3}
+                          className="w-full p-2 border border-border rounded-md bg-surface text-text text-xs"
+                          value={variant.text}
+                          onChange={(e) => setVariants(variants.map((v, i) => (i === index ? { ...v, text: e.target.value } : v)))}
+                        />
                       </div>
                     ))}
+                    <button
+                      type="button"
+                      onClick={handleSaveVariants}
+                      disabled={loading}
+                      className="px-4 py-1.5 bg-accent text-on-accent rounded-md text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer shadow-xs"
+                    >
+                      Save summaries
+                    </button>
                   </div>
                 )}
               </div>
@@ -799,25 +625,33 @@ export function SettingsPage() {
           {activeTab === 'sources' && (
             <div className="space-y-6">
               <div>
-                <h2 className="text-lg font-bold">Job Feeds & ATS Adapters</h2>
-                <p className="text-xs text-stone-500 mt-1">
+                <h2 className="text-lg font-bold text-text">Job Feeds &amp; ATS Adapters</h2>
+                <p className="text-xs text-text-muted mt-1">
                   Toggle which scrapers run during automated ingestion.
                 </p>
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 {Object.entries(sources).map(([src, enabled]) => (
-                  <label key={src} className="p-3 border rounded flex justify-between items-center text-xs capitalize cursor-pointer">
-                    <span>{src.replace('_', ' ')}</span>
+                  <label key={src} className="p-3 border border-border rounded-lg bg-surface-raised/20 hover:bg-surface-raised/50 flex justify-between items-center text-xs capitalize cursor-pointer transition-colors shadow-xs">
+                    <span className="font-medium text-text">{src.replace('_', ' ')}</span>
                     <input
                       type="checkbox"
                       checked={enabled}
                       onChange={(e) => setSources({ ...sources, [src]: e.target.checked })}
-                      className="size-4 rounded text-brand-600"
+                      className="size-4 rounded accent-accent"
                     />
                   </label>
                 ))}
               </div>
+              <button
+                type="button"
+                onClick={handleSaveSources}
+                disabled={loading || Object.keys(sources).length === 0}
+                className="px-4 py-1.5 bg-accent text-on-accent rounded-md text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer shadow-xs"
+              >
+                Save sources
+              </button>
             </div>
           )}
 
@@ -825,26 +659,43 @@ export function SettingsPage() {
           {activeTab === 'schedule' && (
             <div className="space-y-6">
               <div>
-                <h2 className="text-lg font-bold">Background Schedule Times</h2>
-                <p className="text-xs text-stone-500 mt-1">
-                  Runs configured for Windows Task Scheduler or cron.
+                <h2 className="text-lg font-bold text-text">Background Schedule Times</h2>
+                <p className="text-xs text-text-muted mt-1">
+                  Times are saved in data/settings.yaml. Run <code className="font-mono">jobhunt schedule-install</code> again to apply them to Windows Task Scheduler.
                 </p>
               </div>
-
               {scheduleData && (
-                <div className="p-4 bg-stone-50 dark:bg-stone-950 border rounded text-xs space-y-2">
+                <div className="p-4 bg-surface-raised/30 border border-border rounded-xl text-xs space-y-3 text-text">
+                  <label className="block">
+                    <span className="font-semibold">Ingest times (comma separated, HH:MM)</span>
+                    <input
+                      aria-label="Ingest times"
+                      className="mt-1 w-full p-1.5 border border-border rounded-md bg-surface text-text font-mono"
+                      value={ingestTimes}
+                      onChange={(e) => setIngestTimes(e.target.value)}
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="font-semibold">Match time (HH:MM)</span>
+                    <input
+                      aria-label="Match time"
+                      className="mt-1 w-full p-1.5 border border-border rounded-md bg-surface text-text font-mono"
+                      value={matchTime}
+                      onChange={(e) => setMatchTime(e.target.value)}
+                    />
+                  </label>
                   <p>
-                    <strong>Ingest Times: </strong>
-                    <span className="font-mono">{scheduleData.ingest_times?.join(', ')}</span>
+                    <strong className="text-text font-semibold">Timezone: </strong>
+                    <span className="text-text-muted">{scheduleData.timezone}</span>
                   </p>
-                  <p>
-                    <strong>Match Time: </strong>
-                    <span className="font-mono">{scheduleData.match_time}</span>
-                  </p>
-                  <p>
-                    <strong>Timezone: </strong>
-                    <span>{scheduleData.timezone}</span>
-                  </p>
+                  <button
+                    type="button"
+                    onClick={handleSaveSchedule}
+                    disabled={loading}
+                    className="px-4 py-1.5 bg-accent text-on-accent rounded-md text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer shadow-xs"
+                  >
+                    Save schedule
+                  </button>
                 </div>
               )}
             </div>
@@ -854,27 +705,27 @@ export function SettingsPage() {
           {activeTab === 'gmail' && (
             <div className="space-y-6">
               <div>
-                <h2 className="text-lg font-bold">Gmail Integration</h2>
-                <p className="text-xs text-stone-500 mt-1">
+                <h2 className="text-lg font-bold text-text">Gmail Integration</h2>
+                <p className="text-xs text-text-muted mt-1">
                   Read-only email alert parsing.
                 </p>
               </div>
 
               {gmailStatus && (
-                <div className="p-4 bg-stone-50 dark:bg-stone-950 border rounded text-xs space-y-2">
+                <div className="p-4 bg-surface-raised/30 border border-border rounded-xl text-xs space-y-2 text-text">
                   <p>
-                    <strong>Status: </strong>
-                    <span className="capitalize font-semibold text-brand-600">{gmailStatus.status}</span>
+                    <strong className="text-text font-semibold">Status: </strong>
+                    <span className="capitalize font-semibold text-accent">{gmailStatus.status}</span>
                   </p>
                   <p>
-                    <strong>OAuth Credentials: </strong>
-                    <span>{gmailStatus.client_present ? '✓ Present' : '✕ Missing (credentials.json)'}</span>
+                    <strong className="text-text font-semibold">OAuth Credentials: </strong>
+                    <span className="text-text-muted">{gmailStatus.client_present ? '✓ Present' : '✕ Missing (credentials.json)'}</span>
                   </p>
                   <p>
-                    <strong>Token: </strong>
-                    <span>{gmailStatus.token_present ? '✓ Authorized (token.json)' : '✕ Not Authorized'}</span>
+                    <strong className="text-text font-semibold">Token: </strong>
+                    <span className="text-text-muted">{gmailStatus.token_present ? '✓ Authorized (token.json)' : '✕ Not Authorized'}</span>
                   </p>
-                  <p className="text-stone-400 mt-2">{gmailStatus.note}</p>
+                  <p className="text-text-muted mt-2">{gmailStatus.note}</p>
                 </div>
               )}
             </div>
@@ -883,89 +734,89 @@ export function SettingsPage() {
           {/* 10. Danger Zone */}
           {activeTab === 'danger' && (
             <div className="space-y-6">
-      <div>
-        <h2 className="text-lg font-bold text-rose-600 dark:text-rose-400">Danger Zone</h2>
-        <p className="text-xs text-stone-500 mt-1">
-          Safe workspace archives, data moves to trash, and non-destructive setup resets. No silent file deletions.
-        </p>
-      </div>
+              <div>
+                <h2 className="text-lg font-bold text-on-danger-soft">Danger Zone</h2>
+                <p className="text-xs text-text-muted mt-1">
+                  Safe workspace archives, data moves to trash, and non-destructive setup resets. No silent file deletions.
+                </p>
+              </div>
 
-      <div className="p-4 border border-stone-200 dark:border-stone-800 rounded-lg flex justify-between items-center">
-        <div>
-          <h3 className="text-sm font-semibold">Run Setup Again</h3>
-          <p className="text-xs text-stone-500">
-            Re-opens the first-run wizard non-destructively so you can walk through setup on a copy.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={handleRunSetupAgain}
-          disabled={loading}
-          className="px-4 py-2 border border-stone-300 dark:border-stone-700 rounded-md text-xs font-semibold hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer"
-        >
-          Run Setup Again
-        </button>
-      </div>
+              <div className="p-4 border border-border rounded-xl bg-surface flex justify-between items-center shadow-xs">
+                <div>
+                  <h3 className="text-sm font-semibold text-text">Run Setup Again</h3>
+                  <p className="text-xs text-text-muted mt-0.5">
+                    Re-opens the first-run wizard non-destructively so you can walk through setup on a copy.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleRunSetupAgain}
+                  disabled={loading}
+                  className="px-4 py-2 border border-border rounded-md text-xs font-semibold text-text bg-surface hover:bg-surface-raised disabled:opacity-50 cursor-pointer shadow-xs transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring"
+                >
+                  Run Setup Again
+                </button>
+              </div>
 
-      <div className="p-4 border border-amber-300 dark:border-amber-900 bg-amber-50/30 dark:bg-amber-950/20 rounded-lg flex justify-between items-center">
-        <div>
-          <h3 className="text-sm font-semibold text-amber-800 dark:text-amber-300">Move My Data Aside</h3>
-          <p className="text-xs text-stone-500">
-            Moves <code>data/</code> contents (except backups) into <code>data/trash/&lt;timestamp&gt;/</code> after confirmation. Never deletes silently.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => setMoveAsideModal(true)}
-          className="px-4 py-2 bg-amber-600 text-white rounded-md text-xs font-semibold hover:bg-amber-700 cursor-pointer"
-        >
-          Move Data Aside…
-        </button>
-      </div>
+              <div className="p-4 border border-warning/50 bg-warning-soft/30 rounded-xl flex justify-between items-center shadow-xs">
+                <div>
+                  <h3 className="text-sm font-semibold text-warning">Move My Data Aside</h3>
+                  <p className="text-xs text-text-muted mt-0.5">
+                    Moves <code className="font-mono text-text bg-surface-raised px-1 py-0.5 rounded border border-border-subtle">data/</code> contents (except backups) into <code className="font-mono text-text bg-surface-raised px-1 py-0.5 rounded border border-border-subtle">data/trash/&lt;timestamp&gt;/</code> after confirmation. Never deletes silently.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMoveAsideModal(true)}
+                  className="px-4 py-2 bg-warning text-on-warning font-bold rounded-md text-xs hover:opacity-90 cursor-pointer shadow-xs transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring"
+                >
+                  Move Data Aside…
+                </button>
+              </div>
 
-      <div className="p-4 border border-stone-200 dark:border-stone-800 rounded-lg flex justify-between items-center">
-        <div>
-          <h3 className="text-sm font-semibold">Restore Data from Trash</h3>
-          <p className="text-xs text-stone-500">
-            Restore previously archived data from a <code>data/trash/&lt;timestamp&gt;/</code> folder back into active workspace.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => setRestoreModal(true)}
-          className="px-4 py-2 border border-stone-300 dark:border-stone-700 rounded-md text-xs font-semibold hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer"
-        >
-          Restore Aside…
-        </button>
-      </div>
-    </div>
-  )}
+              <div className="p-4 border border-border rounded-xl bg-surface flex justify-between items-center shadow-xs">
+                <div>
+                  <h3 className="text-sm font-semibold text-text">Restore Data from Trash</h3>
+                  <p className="text-xs text-text-muted mt-0.5">
+                    Restore previously archived data from a <code className="font-mono text-text bg-surface-raised px-1 py-0.5 rounded border border-border-subtle">data/trash/&lt;timestamp&gt;/</code> folder back into active workspace.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRestoreModal(true)}
+                  className="px-4 py-2 border border-border rounded-md text-xs font-semibold text-text bg-surface hover:bg-surface-raised disabled:opacity-50 cursor-pointer shadow-xs transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring"
+                >
+                  Restore Aside…
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
       {moveAsideModal && (
-        <div className="fixed inset-0 bg-stone-950/60 flex items-center justify-center p-4 z-50">
-          <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl max-w-md w-full p-6 shadow-xl space-y-4">
-            <h3 className="text-base font-bold text-amber-600">Move My Data Aside</h3>
-            <p className="text-xs text-stone-600 dark:text-stone-400 leading-relaxed">
-              This safely moves active files in <code>data/</code> to <code>data/trash/&lt;timestamp&gt;/</code> without deleting anything.
-              Type <strong className="font-mono text-amber-600">MOVE DATA ASIDE</strong> to confirm.
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-fade-in">
+          <div className="bg-surface border border-border rounded-xl max-w-md w-full p-6 shadow-2xl space-y-4 text-text animate-sheet-in">
+            <h3 className="text-base font-bold text-warning">Move My Data Aside</h3>
+            <p className="text-xs text-text-muted leading-relaxed">
+              This safely moves active files in <code className="font-mono text-text bg-surface-raised px-1 py-0.5 rounded border border-border-subtle">data/</code> to <code className="font-mono text-text bg-surface-raised px-1 py-0.5 rounded border border-border-subtle">data/trash/&lt;timestamp&gt;/</code> without deleting anything.
+              Type <strong className="font-mono text-warning">MOVE DATA ASIDE</strong> to confirm.
             </p>
             <input
               type="text"
               value={confirmPhrase}
               onChange={(e) => setConfirmPhrase(e.target.value)}
               placeholder="Type MOVE DATA ASIDE"
-              className="w-full p-2 border border-stone-300 dark:border-stone-700 rounded text-xs font-mono bg-white dark:bg-stone-950"
+              className="w-full p-2 border border-border rounded-md text-xs font-mono bg-surface text-text focus-visible:ring-2 focus-visible:ring-focus-ring"
             />
-            <label className="flex items-center gap-2 text-xs text-stone-600 dark:text-stone-400 cursor-pointer">
+            <label className="flex items-center gap-2 text-xs text-text cursor-pointer">
               <input
                 type="checkbox"
                 checked={includeSecrets}
                 onChange={(e) => setIncludeSecrets(e.target.checked)}
-                className="size-4 rounded text-amber-600"
+                className="size-4 rounded accent-accent"
               />
-              <span>Also move <code>.secrets/</code> (optional)</span>
+              <span>Also move <code className="font-mono text-text bg-surface-raised px-1 py-0.5 rounded border border-border-subtle">.secrets/</code> (optional)</span>
             </label>
             <div className="flex justify-end gap-2 pt-2">
               <button
@@ -974,7 +825,7 @@ export function SettingsPage() {
                   setMoveAsideModal(false)
                   setConfirmPhrase('')
                 }}
-                className="px-3 py-1.5 border rounded text-xs text-stone-600"
+                className="px-3 py-1.5 border border-border rounded-md text-xs font-medium text-text bg-surface hover:bg-surface-raised cursor-pointer shadow-xs"
               >
                 Cancel
               </button>
@@ -982,7 +833,7 @@ export function SettingsPage() {
                 type="button"
                 onClick={handleMoveDataAside}
                 disabled={confirmPhrase !== 'MOVE DATA ASIDE' || loading}
-                className="px-4 py-1.5 bg-amber-600 text-white rounded text-xs font-semibold disabled:opacity-50 hover:bg-amber-700 cursor-pointer"
+                className="px-4 py-1.5 bg-warning text-on-warning font-bold rounded-md text-xs disabled:opacity-50 hover:opacity-90 cursor-pointer shadow-xs transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring"
               >
                 Move Data Aside
               </button>
@@ -992,18 +843,18 @@ export function SettingsPage() {
       )}
 
       {restoreModal && (
-        <div className="fixed inset-0 bg-stone-950/60 flex items-center justify-center p-4 z-50">
-          <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl max-w-md w-full p-6 shadow-xl space-y-4">
-            <h3 className="text-base font-bold text-stone-900 dark:text-stone-100">Restore Data from Trash</h3>
-            <p className="text-xs text-stone-600 dark:text-stone-400 leading-relaxed">
-              Enter the folder timestamp name located in <code>data/trash/</code> (e.g. <code>20261030_120000</code>).
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-fade-in">
+          <div className="bg-surface border border-border rounded-xl max-w-md w-full p-6 shadow-2xl space-y-4 text-text animate-sheet-in">
+            <h3 className="text-base font-bold text-text">Restore Data from Trash</h3>
+            <p className="text-xs text-text-muted leading-relaxed">
+              Enter the folder timestamp name located in <code className="font-mono text-text bg-surface-raised px-1 py-0.5 rounded border border-border-subtle">data/trash/</code> (e.g. <code>20261030_120000</code>).
             </p>
             <input
               type="text"
               value={restoreTimestamp}
               onChange={(e) => setRestoreTimestamp(e.target.value)}
               placeholder="e.g. 20261030_120000"
-              className="w-full p-2 border border-stone-300 dark:border-stone-700 rounded text-xs font-mono bg-white dark:bg-stone-950"
+              className="w-full p-2 border border-border rounded-md text-xs font-mono bg-surface text-text focus-visible:ring-2 focus-visible:ring-focus-ring"
             />
             <div className="flex justify-end gap-2 pt-2">
               <button
@@ -1012,7 +863,7 @@ export function SettingsPage() {
                   setRestoreModal(false)
                   setRestoreTimestamp('')
                 }}
-                className="px-3 py-1.5 border rounded text-xs text-stone-600"
+                className="px-3 py-1.5 border border-border rounded-md text-xs font-medium text-text bg-surface hover:bg-surface-raised cursor-pointer shadow-xs"
               >
                 Cancel
               </button>
@@ -1020,7 +871,7 @@ export function SettingsPage() {
                 type="button"
                 onClick={handleRestoreAside}
                 disabled={!restoreTimestamp.trim() || loading}
-                className="px-4 py-1.5 bg-brand-600 text-white rounded text-xs font-semibold disabled:opacity-50 hover:bg-brand-700 cursor-pointer"
+                className="px-4 py-1.5 bg-accent text-on-accent rounded-md text-xs font-semibold disabled:opacity-50 hover:opacity-90 cursor-pointer shadow-xs transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring"
               >
                 Restore
               </button>

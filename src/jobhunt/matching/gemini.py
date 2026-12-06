@@ -52,6 +52,14 @@ class GeminiBadRequest(GeminiError):
     """4xx other than auth/quota: the request itself is wrong (model id, schema, size)."""
 
 
+class GeminiBillingError(GeminiBadRequest):
+    """402: the account has no prepaid credit left (or billing is not set up). Not a code or key problem."""
+
+
+class GeminiModelNotFound(GeminiBadRequest):
+    """404: the model name does not exist (or is not available to this key) for this method."""
+
+
 class GeminiResponseError(GeminiError):
     """A 200 whose body is not what the contract promises (count mismatch, empty, blocked)."""
 
@@ -70,6 +78,18 @@ class GenerateResult:
     thinking_tokens: int = 0
     finish_reason: str | None = None
     model_version: str | None = None
+
+
+@dataclass(frozen=True)
+class ModelInfo:
+    """One entry of `models.list` (free metadata): name without the `models/` prefix and its methods."""
+
+    name: str
+    methods: tuple[str, ...] = ()
+
+    @property
+    def can_generate(self) -> bool:
+        return "generateContent" in self.methods
 
 
 @dataclass
@@ -120,6 +140,32 @@ class GeminiClient:
 
     def __exit__(self, *exc_info: object) -> None:
         self.close()
+
+    # -- model list (free metadata, no tokens) -----------------------------------------------
+
+    def list_model_infos(self, *, page_size: int = 1000, max_pages: int = 10) -> list[ModelInfo]:
+        """All models the key can see, following `nextPageToken`. A read-only GET: it never bills and uses no quota
+        worth counting. The key travels in the `x-goog-api-key` header like every other call."""
+        infos: list[ModelInfo] = []
+        token: str | None = None
+        for _ in range(max_pages):
+            params: dict[str, Any] = {"pageSize": page_size}
+            if token:
+                params["pageToken"] = token
+            body = self._post("models", {}, method="GET", params=params)
+            for item in body.get("models") or []:
+                if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+                    continue
+                methods = tuple(m for m in (item.get("supportedGenerationMethods") or []) if isinstance(m, str))
+                infos.append(ModelInfo(item["name"].removeprefix("models/"), methods))
+            token = body.get("nextPageToken") if isinstance(body.get("nextPageToken"), str) else None
+            if not token:
+                break
+        return infos
+
+    def list_models(self) -> list[str]:
+        """Names of every model the key can see (see `list_model_infos` for the methods each supports)."""
+        return [info.name for info in self.list_model_infos()]
 
     # -- embeddings -------------------------------------------------------------------------
 
@@ -198,14 +244,15 @@ class GeminiClient:
 
     # -- transport --------------------------------------------------------------------------
 
-    def _post(self, path: str, body: dict[str, Any], method: str = "POST") -> dict[str, Any]:
+    def _post(self, path: str, body: dict[str, Any], method: str = "POST",
+              params: dict[str, Any] | None = None) -> dict[str, Any]:
         attempts = self._settings.max_retries + 1
         problem = "no attempt made"
         for attempt in range(attempts):
             retry_after: float | None = None
             try:
                 self.log.requests += 1
-                response = (self._client.get(path) if method == "GET" else self._client.post(path, json=body))
+                response = (self._client.get(path, params=params) if method == "GET" else self._client.post(path, json=body))
             except httpx.TimeoutException:
                 problem = "timeout"
             except httpx.TransportError as error:
@@ -296,4 +343,57 @@ def _error_for(status: int, path: str, response: httpx.Response) -> GeminiError:
         return GeminiAuthError(message, status=status)
     if status == 429:
         return GeminiQuotaError(message, status=status)
+    if status == 402:
+        return GeminiBillingError(message, status=status)
+    if status == 404:
+        return GeminiModelNotFound(message, status=status)
     return GeminiBadRequest(message, status=status)
+
+
+def is_billing_error(error: BaseException | str, status: int | None = None) -> bool:
+    """True when Gemini rejected a call due to depleted credits, unpaid balance, or billing setup."""
+    text = str(error).lower()
+    code = status if status is not None else getattr(error, "status", None)
+    if isinstance(error, GeminiBillingError) or code == 402:
+        return True
+    return (
+        "prepayment" in text
+        or ("credits" in text and "depleted" in text)
+        or "outstanding balance" in text
+        or "billing account" in text
+        or "aistudio.google.com/billing" in text
+        or ("make a payment" in text and "billing" in text)
+    )
+
+
+def explain_gemini_error(error: BaseException) -> tuple[str, str]:
+    """(code, plain-language sentence) for any failed Gemini call. Never contains a Python exception text or a key.
+
+    Codes: invalid_key, no_permission, billing, quota, model_not_found, bad_request, timeout, network, bad_response,
+    no_key, unknown.
+    """
+    text = str(error).lower()
+    status = getattr(error, "status", None)
+    if is_billing_error(error, status):
+        return "billing", ("Your Gemini account has no prepaid credit left (HTTP %s). Credits must be added "
+                           "in Google AI Studio or Cloud billing; the key itself is fine." % (status or 402))
+    if isinstance(error, GeminiAuthError) and status == 401 or status == 401 or "api key not valid" in text or "api_key_invalid" in text:
+        return "invalid_key", "Google rejected this key (invalid, expired or revoked). Create a new key in Google AI Studio."
+    if status == 403 or isinstance(error, GeminiAuthError):
+        if "not set" in text:
+            return "no_key", "No Gemini key is saved yet."
+        return "no_permission", ("The key is valid but not allowed to use this API or model "
+                                 "(check the project and API restrictions in Google AI Studio).")
+    if isinstance(error, GeminiQuotaError) or status == 429:
+        return "quota", "Gemini says the rate or daily quota is used up. Wait a few minutes (or until tomorrow) and try again."
+    if isinstance(error, GeminiModelNotFound) or status == 404:
+        return "model_not_found", "That model name does not exist for your key. Pick another model in the task list."
+    if isinstance(error, GeminiBadRequest):
+        return "bad_request", "Gemini rejected the request as invalid (HTTP %s)." % (status or 400)
+    if "timeout" in text:
+        return "timeout", "Gemini did not answer in time. Try again in a moment."
+    if "network error" in text or "connect" in text:
+        return "network", "Could not reach Gemini. Check your internet connection."
+    if isinstance(error, GeminiResponseError):
+        return "bad_response", "Gemini answered, but not in the expected format."
+    return "unknown", "The Gemini call failed for an unexpected reason. See the log for details."

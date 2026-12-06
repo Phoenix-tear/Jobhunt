@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import os
 from pathlib import Path
 from typing import Any
@@ -177,14 +178,42 @@ def get_application_answers(config: ConfigDep) -> dict[str, Any]:
         return {}
 
 
+def _yaml_scalar(value: Any) -> str:
+    return yaml.safe_dump(value, default_flow_style=True, allow_unicode=True).splitlines()[0].removesuffix("...").strip()
+
+
+def merge_answers_text(original: str, updates: dict[str, Any]) -> str:
+    """Set top-level `key: value` lines in place, keeping every comment and every other key. New keys are appended."""
+    lines = original.splitlines()
+    remaining = dict(updates)
+    for index, line in enumerate(lines):
+        match = re.match(r"^(?P<key>[A-Za-z_][\w]*):(?P<rest>.*)$", line)
+        if match and match.group("key") in remaining:
+            comment = ""
+            hash_at = match.group("rest").find(" #")
+            if hash_at != -1:
+                comment = " " + match.group("rest")[hash_at:].strip()
+            lines[index] = f"{match.group('key')}: {_yaml_scalar(remaining.pop(match.group('key')))}{comment}"
+    for key, value in remaining.items():
+        lines.append(f"{key}: {_yaml_scalar(value)}")
+    return "\n".join(lines) + "\n"
+
+
 @router.put("/application-answers")
 def update_application_answers(body: dict[str, Any], config: ConfigDep) -> dict[str, Any]:
-    """Save application knockout answers (never sent to any model)."""
+    """Update application answers (never sent to any model). Only the keys sent change; comments and other keys stay."""
     answers_path = get_application_answers_path(config)
     answers_path.parent.mkdir(parents=True, exist_ok=True)
-    yaml_text = yaml.safe_dump(body, sort_keys=False, allow_unicode=True)
-    answers_path.write_text(yaml_text, encoding="utf-8")
-    return {"status": "ok", "answers": body}
+    updates = body.get("answers") if isinstance(body.get("answers"), dict) else body
+    bad = [k for k in updates if not re.fullmatch(r"[A-Za-z_]\w*", str(k)) or isinstance(updates[k], (dict, list))]
+    if bad:
+        raise HTTPException(status_code=422, detail=f"Only simple values are allowed (bad keys: {', '.join(map(str, bad))})")
+    original = answers_path.read_text(encoding="utf-8") if answers_path.is_file() else ""
+    merged_text = merge_answers_text(original, updates)
+    temporary = answers_path.with_suffix(".yaml.tmp")
+    temporary.write_text(merged_text, encoding="utf-8")
+    temporary.replace(answers_path)
+    return {"status": "ok", "answers": yaml.safe_load(merged_text) or {}}
 
 
 @router.get("/summaries")

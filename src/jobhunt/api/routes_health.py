@@ -6,13 +6,16 @@ import json
 import sqlite3
 from datetime import datetime
 
+from typing import Any
+
 from fastapi import APIRouter
 
 from jobhunt.alerts.gmail import READONLY_SCOPE
-from jobhunt.api.database import ConfigDep, ReadDb
+from jobhunt.api.database import ConfigDep, ReadDb, WriteDb
 from jobhunt.api.schemas import (
-    BudgetForecast, CostProjection, FacetCount, FreshnessHealth, LocalStage, GmailHealth, Health, HealthWarning, LlmUsage,
-    MatchingHealth, RunSummaryOut, ScheduleHealth, SourceHealth, SourceReportOut, TriageHealth,
+    BudgetForecast, CostProjection, FacetCount, FreshnessHealth, GeminiBillingHealth, LocalStage, GmailHealth, Health,
+    HealthWarning, LlmUsage, MatchingHealth, ReadinessChecklist, RunSummaryOut, ScheduleHealth, SourceHealth,
+    SourceReportOut, TriageHealth,
 )
 from jobhunt.config import Config
 from jobhunt.matching.budget import _INTERACTIVE_SQL, _NON_PIPELINE_SQL
@@ -243,6 +246,20 @@ def build_health(connection: sqlite3.Connection, config: Config, now: datetime) 
             message=f"Projected AI spend (${budget_forecast.projected_month_usd:.2f}) exceeds monthly cap (${budget_forecast.cap_usd:.2f}).",
         ))
 
+    from jobhunt.matching.gemini_status import get_gemini_billing_status
+    billing_status = get_gemini_billing_status(connection, config, now)
+    gemini_billing = GeminiBillingHealth(**billing_status.as_dict())
+    if billing_status.status == "billing":
+        warnings.append(HealthWarning(
+            code="gemini_billing_error",
+            message=f"Gemini {billing_status.label}. {billing_status.message}",
+        ))
+    elif billing_status.recent_error_24h and billing_status.recent_code == 429:
+        warnings.append(HealthWarning(
+            code="gemini_quota_error",
+            message=f"Gemini {billing_status.label}. {billing_status.message}",
+        ))
+
     morning_check_path = config.resolve_path("data/morning_check.txt")
     last_morning_check = None
     if morning_check_path.is_file():
@@ -257,6 +274,7 @@ def build_health(connection: sqlite3.Connection, config: Config, now: datetime) 
         schedule=schedule,
         matching=matching,
         budget_forecast=budget_forecast,
+        gemini_billing=gemini_billing,
         last_morning_check=last_morning_check,
         readiness=_readiness_checklist(connection, config),
         generated_at=to_iso(now),
@@ -270,7 +288,7 @@ def build_health(connection: sqlite3.Connection, config: Config, now: datetime) 
 
 
 def _readiness_checklist(connection: sqlite3.Connection, config: Config) -> ReadinessChecklist:
-    from jobhunt.api.schemas import ReadinessCheckItem, ReadinessChecklist
+    from jobhunt.api.schemas import ReadinessCheckItem
     from jobhunt.settings.secrets import get_gemini_key
     from jobhunt.tailoring.facts import read_ticks
 

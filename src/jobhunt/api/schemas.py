@@ -603,12 +603,24 @@ class ReadinessChecklist(BaseModel):
     ready: bool
 
 
+class GeminiBillingHealth(BaseModel):
+    status: str                  # ok | billing | quota
+    label: str                   # "OK" | "billing error (402) since <date>" | ...
+    message: str
+    since: str | None = None
+    last_seen_at: str | None = None
+    recent_error_24h: bool = False
+    recent_code: int | None = None
+    detail: str | None = None
+
+
 class Health(BaseModel):
     freshness: FreshnessHealth | None = None
     schedule: ScheduleHealth | None = None
     matching: MatchingHealth | None = None
     triage: TriageHealth | None = None
     budget_forecast: BudgetForecast | None = None
+    gemini_billing: GeminiBillingHealth | None = None
     last_morning_check: str | None = None
     readiness: ReadinessChecklist | None = None
     generated_at: str

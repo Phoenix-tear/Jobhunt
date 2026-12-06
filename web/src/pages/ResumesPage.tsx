@@ -4,6 +4,7 @@ import { requestJson } from '../api/client'
 import { useApproveResume, useArchiveResume, useMarkResumeSent, useResume, useResumes } from '../api/hooks'
 import type { ResumeDetail, ResumeItem } from '../api/types'
 import { RetailorConfirm } from '../components/ResumeBox'
+import { ClassicExtras, SelectionPanel } from '../components/SelectionPanel'
 import { StrengthChip, StrengthDetail } from '../components/TailoringStrength'
 import { useToast } from '../components/Toast'
 import { Chip, EmptyState, ErrorState, Spinner } from '../components/ui'
@@ -13,9 +14,9 @@ function baseLabel(base: string): string {
   return base === 'ai' ? 'AI / ML' : base === 'backend' ? 'Backend' : 'Full-stack'
 }
 
-const inputClass = 'rounded border border-stone-300 bg-white px-2 py-1 text-sm dark:border-stone-700 dark:bg-stone-900'
+const inputClass = 'rounded-md border border-border bg-surface px-2.5 py-1.5 text-xs text-text focus:ring-2 focus:ring-focus-ring focus:outline-none'
 const buttonClass =
-  'rounded-md border border-stone-300 px-2.5 py-1 text-xs font-medium hover:bg-stone-100 disabled:opacity-50 dark:border-stone-600 dark:hover:bg-stone-800'
+  'rounded-md border border-border bg-surface px-2.5 py-1 text-xs font-medium text-text hover:bg-surface-raised disabled:opacity-50 cursor-pointer transition-colors shadow-xs focus-visible:ring-2 focus-visible:ring-focus-ring'
 
 const LIFECYCLE_TONE: Record<string, 'neutral' | 'brand' | 'warn'> = {
   draft: 'neutral',
@@ -50,19 +51,27 @@ function Detail({ id }: { id: number }) {
   }
 
   return (
-    <section aria-label="Resume details" className="space-y-3 rounded-lg border border-stone-200 bg-white p-4 dark:border-stone-800 dark:bg-stone-900">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="text-lg font-semibold">
+    <section aria-label="Resume details" className="min-w-0 space-y-3 rounded-xl border border-border bg-surface p-4 text-text shadow-xs break-words">
+      <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border pb-2">
+        <h2 className="text-base font-bold text-text">
           {item.code} v{item.version} · {item.job_title}
-          <span className="font-normal text-stone-500"> · {item.company_name}</span>
+          <span className="font-normal text-text-muted"> · {item.company_name}</span>
         </h2>
         <Chip tone={LIFECYCLE_TONE[item.lifecycle]}>{item.lifecycle}</Chip>
       </div>
-      <p className="text-xs text-stone-600 dark:text-stone-300">{item.how_made}</p>
-      {item.stale_profile ? (
-        <p className="text-xs text-amber-800 dark:text-amber-300">Your ticked facts changed after this version was made. Re-tailor to use them.</p>
+      <p className="text-xs text-text-muted">{item.how_made}</p>
+      {item.model_failure ? (
+        <p role="status" className="flex flex-wrap items-center gap-2 rounded-lg border border-warning/40 bg-warning-soft p-2 text-xs text-on-warning-soft">
+          <span>{item.model_failure.text}</span>
+          <button type="button" className="font-semibold underline cursor-pointer" onClick={() => setRetailoring(true)}>
+            Retry
+          </button>
+        </p>
       ) : null}
-      {item.file_note ? <p className="text-xs text-amber-800 dark:text-amber-300">Note: {item.file_note}. The preview shows the newest file, not this run.</p> : null}
+      {item.stale_profile ? (
+        <p className="text-xs text-warning font-medium">Your ticked facts changed after this version was made. Re-tailor to use them.</p>
+      ) : null}
+      {item.file_note ? <p className="text-xs text-warning font-medium">Note: {item.file_note}. The preview shows the newest file, not this run.</p> : null}
 
       <div className="flex flex-wrap items-center gap-2">
         {item.has_pdf ? (
@@ -70,7 +79,7 @@ function Detail({ id }: { id: number }) {
             Download
           </a>
         ) : (
-          <span className="text-xs text-stone-500">No PDF file for this version</span>
+          <span className="text-xs text-text-muted opacity-80">No PDF file for this version</span>
         )}
         <button type="button" className={buttonClass} onClick={() => void copyPath()} disabled={!item.pdf_path}>
           Copy path
@@ -102,47 +111,53 @@ function Detail({ id }: { id: number }) {
         <button type="button" className={buttonClass} disabled={archive.isPending} onClick={() => archive.mutate({ id: item.id, archived: !item.archived })}>
           {item.archived ? 'Unarchive' : 'Archive'}
         </button>
-        {item.sent_at ? <span className="text-xs text-stone-500">sent {formatDate(item.sent_at)}</span> : null}
+        {item.sent_at ? <span className="text-xs text-text-muted font-mono">sent {formatDate(item.sent_at)}</span> : null}
       </div>
       {retailoring ? <RetailorConfirm job={{ id: item.job_id }} base={item.base} onDone={() => setRetailoring(false)} /> : null}
 
       {item.has_pdf ? (
-        <iframe title={`Preview of ${item.code}`} src={`/api/resumes/${item.id}/preview`} className="h-[560px] w-full rounded border border-stone-200 dark:border-stone-700" />
+        <iframe title={`Preview of ${item.code}`} src={`/api/resumes/${item.id}/preview`} className="h-[560px] w-full rounded-lg border border-border bg-white" />
       ) : null}
 
       {item.tailoring_strength ? <StrengthDetail strength={item.tailoring_strength} /> : null}
 
+      {item.dynamic ? (
+        <SelectionPanel jobId={item.job_id} dynamic={item.dynamic} pages={item.page_count ?? undefined} />
+      ) : (
+        <ClassicExtras jobId={item.job_id} />
+      )}
+
       <div>
-        <h3 className="text-xs font-semibold uppercase tracking-wide text-stone-500">What changed vs the base resume ({baseLabel(item.base)})</h3>
-        <ul className="mt-1 list-disc space-y-0.5 pl-5 text-sm">
+        <h3 className="text-xs font-semibold uppercase tracking-wide text-text-muted">What changed vs the base resume ({baseLabel(item.base)})</h3>
+        <ul className="mt-1 list-disc space-y-0.5 pl-5 text-sm text-text">
           {item.change_text.map((line, index) => (
             <li key={index} className="break-words">
               {line}
             </li>
           ))}
         </ul>
-        {item.diff_vs_previous ? <p className="mt-2 rounded bg-stone-100 px-2 py-1 text-sm dark:bg-stone-800">{item.diff_vs_previous}</p> : null}
+        {item.diff_vs_previous ? <p className="mt-2 rounded-md bg-surface-raised border border-border-subtle p-2 text-xs font-mono text-text break-all">{item.diff_vs_previous}</p> : null}
       </div>
 
-      <div className="grid gap-3 text-sm md:grid-cols-2">
-        <div>
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-stone-500">Keywords</h3>
-          <p className="text-emerald-800 dark:text-emerald-300">Matched: {item.keywords_matched.join(', ') || 'none recorded'}</p>
-          <p className="text-amber-800 dark:text-amber-300">Missing (not on your resume): {item.keywords_missing.join(', ') || 'none'}</p>
+      <div className="grid grid-cols-1 gap-3 text-sm md:grid-cols-2 pt-2 border-t border-border-subtle">
+        <div className="min-w-0 break-words">
+          <h3 className="text-xs font-semibold uppercase tracking-wide text-text-muted">Keywords</h3>
+          <p className="text-success font-medium">Matched: {item.keywords_matched.join(', ') || 'none recorded'}</p>
+          <p className="text-warning font-medium">Missing (not on your resume): {item.keywords_missing.join(', ') || 'none'}</p>
         </div>
-        <div>
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-stone-500">Validator</h3>
+        <div className="min-w-0 break-words">
+          <h3 className="text-xs font-semibold uppercase tracking-wide text-text-muted">Validator</h3>
           <ValidatorBadge status={item.validator_status} />
           {item.validation.violations && item.validation.violations.length > 0 ? (
-            <ul className="mt-1 text-xs">
+            <ul className="mt-1 text-xs text-warning">
               {item.validation.violations.map((violation, index) => (
-                <li key={index}>
+                <li key={index} className="break-words">
                   <code>{violation.rule}</code>: {violation.offending}
                 </li>
               ))}
             </ul>
           ) : null}
-          {item.message ? <p className="mt-1 text-xs text-stone-500">{item.message}</p> : null}
+          {item.message ? <p className="mt-1 text-xs text-text-muted break-all">{item.message}</p> : null}
         </div>
       </div>
     </section>
@@ -179,36 +194,42 @@ export function ResumesPage() {
   }, [])
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h1 className="text-xl font-semibold tracking-tight">Resumes</h1>
-        <a className="text-xs text-brand-700 underline dark:text-brand-100" href="/api/resumes/export.csv">
+    <div className="min-w-0 space-y-4 text-text">
+      <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border pb-3">
+        <div>
+          <h1 className="text-xl font-bold tracking-tight text-text">Resumes</h1>
+          <p className="text-xs text-text-muted mt-0.5">
+            Manage base resume templates and tailored resume versions for specific job applications.
+          </p>
+        </div>
+        <a className="text-xs font-semibold text-accent underline hover:opacity-85" href="/api/resumes/export.csv">
           Export CSV
         </a>
       </div>
-      <p className="text-xs text-stone-500">
+
+      <p className="text-xs text-text-muted">
         Every tailored version, newest first. Nothing here tailors or downloads by itself: Tailor and Re-tailor are
         explicit buttons, and the PDF is shown inline until you press Download. Resume text is never written by the model.
       </p>
 
       {baseResumes.length > 0 ? (
-        <section aria-label="Base resumes" className="rounded-lg border border-stone-200 bg-white p-3 dark:border-stone-800 dark:bg-stone-900">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-stone-500 mb-2">Base Resumes & Capability</h2>
+        <section aria-label="Base resumes" className="rounded-xl border border-border bg-surface p-4 text-text shadow-xs">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-text-muted mb-2">Base Resumes & Capability</h2>
           <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-3">
             {baseResumes.map((b) => (
-              <div key={b.id} className="rounded border border-stone-100 p-2.5 dark:border-stone-800 bg-stone-50/50 dark:bg-stone-950/40 text-xs space-y-1">
+              <div key={b.id} className="rounded-lg border border-border-subtle p-3 bg-surface-raised/40 text-xs space-y-1">
                 <div className="flex items-center justify-between">
-                  <span className="font-semibold text-stone-800 dark:text-stone-200">{baseLabel(b.id)}</span>
+                  <span className="font-bold text-text">{baseLabel(b.id)}</span>
                   {b.template?.can_tailor ? (
                     <Chip tone="brand">Full tailoring</Chip>
                   ) : (
                     <Chip tone="neutral">Facts & letters only</Chip>
                   )}
                 </div>
-                <div className="text-stone-500 text-[11px]">
-                  Template: <span className="font-medium text-stone-700 dark:text-stone-300">{b.template?.template || 'unknown'}</span>
+                <div className="text-text-muted text-[11px]">
+                  Template: <span className="font-medium text-text">{b.template?.template || 'unknown'}</span>
                 </div>
-                <div className="text-stone-500 text-[11px] flex justify-between">
+                <div className="text-text-muted text-[11px] flex justify-between font-mono">
                   <span>{b.filename}</span>
                   <span>{b.pages ? `${b.pages} page${b.pages > 1 ? 's' : ''}` : ''}</span>
                 </div>
@@ -232,14 +253,17 @@ export function ResumesPage() {
           <option value="ai">AI / ML</option>
           <option value="fullstack">Full-stack</option>
         </select>
-        <label className="flex items-center gap-1 text-xs text-stone-600 dark:text-stone-300">
-          Since <input type="date" className={inputClass} aria-label="Since date" value={since} onChange={(e) => setSince(e.target.value)} />
+        <label className="flex items-center gap-1.5 text-xs text-text-muted cursor-pointer">
+          <span>Since</span>
+          <input type="date" className={inputClass} aria-label="Since date" value={since} onChange={(e) => setSince(e.target.value)} />
         </label>
-        <label className="flex items-center gap-1 text-xs">
-          <input type="checkbox" checked={includeSuperseded} onChange={(e) => setIncludeSuperseded(e.target.checked)} /> Show superseded
+        <label className="flex items-center gap-1.5 text-xs text-text cursor-pointer">
+          <input type="checkbox" className="accent-accent" checked={includeSuperseded} onChange={(e) => setIncludeSuperseded(e.target.checked)} />
+          <span>Show superseded</span>
         </label>
-        <label className="flex items-center gap-1 text-xs">
-          <input type="checkbox" checked={includeArchived} onChange={(e) => setIncludeArchived(e.target.checked)} /> Show archived
+        <label className="flex items-center gap-1.5 text-xs text-text cursor-pointer">
+          <input type="checkbox" className="accent-accent" checked={includeArchived} onChange={(e) => setIncludeArchived(e.target.checked)} />
+          <span>Show archived</span>
         </label>
         {jobId !== undefined ? (
           <button type="button" className={buttonClass} onClick={() => setParams({})}>
@@ -255,66 +279,66 @@ export function ResumesPage() {
       ) : null}
 
       {list.data && list.data.items.length > 0 ? (
-        <div className="grid gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
-          <div className="overflow-x-auto rounded-lg border border-stone-200 bg-white dark:border-stone-800 dark:bg-stone-900">
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+          <div className="min-w-0 w-full overflow-x-auto rounded-xl border border-border bg-surface shadow-xs">
             <table className="w-full min-w-[980px] text-left text-sm">
-              <thead>
-                <tr className="text-xs uppercase tracking-wide text-stone-500">
+              <thead className="bg-surface-raised border-b border-border">
+                <tr className="text-xs uppercase tracking-wide text-text-muted font-semibold">
                   {['Resume', 'Job', 'Created', 'Base', 'Recipe', 'Summary', 'Tailoring', 'Fill', 'Validator', 'Advice', 'Status', 'Tracker'].map((name) => (
-                    <th key={name} className="px-2 py-2 font-medium">
+                    <th key={name} className="px-3 py-2.5 font-semibold">
                       {name}
                     </th>
                   ))}
                 </tr>
               </thead>
-              <tbody>
+              <tbody className="divide-y divide-border-subtle">
                 {list.data.items.map((item) => (
                   <tr
                     key={item.id}
                     data-resume-id={item.id}
                     aria-selected={selected === item.id}
                     onClick={() => select(item.id)}
-                    className={`cursor-pointer border-t border-stone-100 align-top hover:bg-stone-50 dark:border-stone-800 dark:hover:bg-stone-800/60 ${
-                      selected === item.id ? 'bg-brand-50 dark:bg-brand-900/20' : ''
+                    className={`cursor-pointer align-top hover:bg-surface-raised/50 transition-colors ${
+                      selected === item.id ? 'bg-accent-soft/30 border-l-4 border-l-accent' : ''
                     }`}
                   >
-                    <td className="whitespace-nowrap px-2 py-2 font-medium">
-                      <button type="button" className="underline" onClick={(e) => { e.stopPropagation(); select(item.id) }}>
+                    <td className="whitespace-nowrap px-3 py-2.5 font-semibold text-text">
+                      <button type="button" className="underline font-bold text-accent" onClick={(e) => { e.stopPropagation(); select(item.id) }}>
                         {item.code}
                       </button>{' '}
                       v{item.version}
                     </td>
-                    <td className="max-w-[260px] px-2 py-2">
-                      <Link to={`/jobs?job=${item.job_id}`} onClick={(e) => e.stopPropagation()} className="block truncate hover:underline" title={item.job_title}>
+                    <td className="max-w-[260px] px-3 py-2.5">
+                      <Link to={`/jobs?job=${item.job_id}`} onClick={(e) => e.stopPropagation()} className="block truncate font-medium text-text hover:underline" title={item.job_title}>
                         {item.job_title}
                       </Link>
-                      <span className="block truncate text-xs text-stone-500">{item.company_name}</span>
+                      <span className="block truncate text-xs text-text-muted">{item.company_name}</span>
                       {item.apply_url ? (
-                        <a href={item.apply_url} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} className="text-xs text-brand-700 underline dark:text-brand-100">
+                        <a href={item.apply_url} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} className="text-xs font-semibold text-accent underline">
                           Open posting ↗
                         </a>
                       ) : null}
                     </td>
-                    <td className="whitespace-nowrap px-2 py-2 text-xs">{formatDate(item.created_at)}</td>
-                    <td className="px-2 py-2 text-xs">{baseLabel(item.base)}</td>
-                    <td className="px-2 py-2 text-xs">{item.recipe ?? '–'}</td>
-                    <td className="px-2 py-2 text-xs">{item.summary_variant ?? '–'}</td>
-                    <td className="px-2 py-2">
+                    <td className="whitespace-nowrap px-3 py-2.5 text-xs text-text-muted font-mono">{formatDate(item.created_at)}</td>
+                    <td className="px-3 py-2.5 text-xs">{baseLabel(item.base)}</td>
+                    <td className="px-3 py-2.5 text-xs text-text-muted font-mono">{item.recipe ?? '–'}</td>
+                    <td className="px-3 py-2.5 text-xs text-text-muted">{item.summary_variant ?? '–'}</td>
+                    <td className="px-3 py-2.5">
                       <StrengthChip strength={item.tailoring_strength} />
                     </td>
-                    <td className="px-2 py-2 text-xs tabular-nums">{item.fill_ratio != null ? `${Math.round(item.fill_ratio * 100)}%` : '–'}</td>
-                    <td className="px-2 py-2">
+                    <td className="px-3 py-2.5 text-xs tabular-nums font-mono">{item.fill_ratio != null ? `${Math.round(item.fill_ratio * 100)}%` : '–'}</td>
+                    <td className="px-3 py-2.5">
                       <ValidatorBadge status={item.validator_status} />
                     </td>
-                    <td className="px-2 py-2 text-xs">
+                    <td className="px-3 py-2.5 text-xs text-text-muted">
                       {item.advice_source === 'gemini' ? `Gemini $${item.cost_usd.toFixed(3)}` : 'deterministic'}
                     </td>
-                    <td className="px-2 py-2">
+                    <td className="px-3 py-2.5">
                       <Chip tone={LIFECYCLE_TONE[item.lifecycle]}>{item.lifecycle}</Chip>
                     </td>
-                    <td className="px-2 py-2 text-xs">
+                    <td className="px-3 py-2.5 text-xs">
                       {item.application_id ? (
-                        <Link to="/tracker" onClick={(e) => e.stopPropagation()} className="underline">
+                        <Link to="/tracker" onClick={(e) => e.stopPropagation()} className="font-semibold text-accent underline">
                           Used in application ({item.application_stage})
                         </Link>
                       ) : (
@@ -326,7 +350,7 @@ export function ResumesPage() {
               </tbody>
             </table>
           </div>
-          <div>{selected !== null ? <Detail id={selected} /> : <EmptyState title="Select a resume">Click a row to preview it and see what changed.</EmptyState>}</div>
+          <div className="min-w-0">{selected !== null ? <Detail id={selected} /> : <EmptyState title="Select a resume">Click a row to preview it and see what changed.</EmptyState>}</div>
         </div>
       ) : null}
     </div>

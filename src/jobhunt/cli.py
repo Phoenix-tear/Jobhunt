@@ -960,7 +960,7 @@ def _command_match(arguments: argparse.Namespace, config: Config) -> int:
     if not has_profiles:
         logger.warning("no profiles yet: run `python -m jobhunt profile-build`; skipping embed, rank and score")
     else:
-        local_embeddings = config.embedding.provider == "local"
+        local_embeddings = config.embedding.provider in ("local", "ollama")
         if local_embeddings or (has_key and not arguments.skip_paid):
             run("embed")                       # local: free, on the GPU; gemini: billed per new job
         run("retrain-ranker")                  # 10+ new labels and not worse than the old model, else keep the old one
@@ -1095,10 +1095,14 @@ def _command_embed(arguments: argparse.Namespace, config: Config) -> int:
     embed_started = time.perf_counter()
 
     config = effective_config(config)          # provider: local -> ollama:<model>, no daily text cap
+    if config.embedding.provider == "none":
+        print("embeddings disabled (provider: none)")
+        connection.close()
+        return 0
     ledger = UsageLedger(connection, config.pricing)
     guard = BudgetGuard(ledger, config.budget)
     try:
-        if config.embedding.provider == "local":
+        if config.embedding.provider in ("local", "ollama"):
             with OllamaClient() as local_client:
                 if not local_client.available():
                     logger.error("embedding.provider is local but Ollama is not running on 127.0.0.1:11434")

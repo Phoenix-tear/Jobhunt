@@ -68,6 +68,8 @@ class ResumeDetail(ResumeItem):
     download_name: str
     how_made: str
     profile_hash_recorded: bool
+    engine: str = "classic"                      # classic | dynamic (v18b)
+    dynamic: dict[str, Any] | None = None        # the dynamic engine's selection, reasons, alternatives and evidence gaps
 
 
 class ResumeList(BaseModel):

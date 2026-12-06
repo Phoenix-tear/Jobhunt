@@ -157,4 +157,26 @@ describe('matching section', () => {
     expect(within(forecast).getByText('2026-10-18')).toBeInTheDocument()
     expect(screen.getByTestId('budget-forecast-warning')).toHaveTextContent('Warning: Projected spend exceeds monthly cap!')
   })
+
+  it('shows Gemini billing banner when a 402 or 429 occurred in the last 24 hours', async () => {
+    mockApi({
+      'GET /api/health': () =>
+        healthy({
+          gemini_billing: {
+            status: 'billing',
+            label: 'billing error (402) since 2026-11-07',
+            message: 'Credits must be added in Google AI Studio or Cloud billing to restore Gemini calls.',
+            since: '2026-11-06T23:14:13Z',
+            last_seen_at: '2026-12-04T14:35:00Z',
+            recent_error_24h: true,
+            recent_code: 402,
+          },
+        }),
+    })
+    renderWithProviders(<HealthPage />, '/health')
+    const banner = await screen.findByTestId('gemini-billing-banner')
+    expect(banner).toHaveTextContent('billing error (402) since 2026-11-07')
+    expect(banner).toHaveTextContent('Credits must be added in Google AI Studio or Cloud billing')
+    expect(screen.getByTestId('gemini-billing-status')).toHaveTextContent('Gemini billing: billing error (402) since 2026-11-07')
+  })
 })

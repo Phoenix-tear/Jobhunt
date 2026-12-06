@@ -160,11 +160,47 @@ class TailoringRecipe:
     certifications_first: bool = False                 # certifications line first, Agentforce first inside it
 
 
+def _default_dynamic_weights() -> dict[str, float]:
+    """Score components of a fact for a job. A missing component (for example no embeddings provider) is dropped and
+    the rest are renormalised, so the weights only need to be relative. Requirement-term overlap carries the most
+    weight because coverage of what the posting asks for is what the evaluation gate measures."""
+    return {"semantic": 0.20, "terms": 0.40, "family": 0.08, "impact": 0.10, "recency": 0.05, "priority": 0.10,
+            "flagship": 0.07}
+
+
+@dataclass(frozen=True)
+class DynamicTailoringSettings:
+    """`tailoring.mode: dynamic` (v18b): choose from any number of approved facts and projects. Defaults are chosen so
+    that dynamic is never worse than classic on the evaluation set (see data/eval/v18b_report.md)."""
+
+    weights: dict[str, float] = field(default_factory=_default_dynamic_weights)
+    min_projects: int = 2
+    max_projects: int = 5
+    min_bullets_per_entry: int = 1
+    max_bullets_per_entry: int = 4
+    ordering: str = "relevance"                 # relevance | reverse_chronological (entries inside a section)
+    section_order: str = "default"              # default | projects_first | custom presets: see tailoring/dynamic/presets
+    plan_boost: float = 0.15                    # bounded boost from the optional model plan (0 = ignore the plan)
+    use_model_plan: bool = False                # one Gemini call per click that may suggest picks; off by default
+    diminishing: tuple[float, float] = (1.0, 0.35)   # coverage gain the 1st time a requirement term is covered, the 2nd time; later 0.1
+    mmr_lambda: float = 0.30                    # redundancy penalty for facts / projects that repeat what is already shown
+    fill_target_min: float = 0.85               # under this page fill the next best item is added
+    fit_loops: int = 8                          # compile-and-adjust loops
+    chars_per_line: int = 98                    # line estimate before the first compile
+    page_lines: int = 52                        # line budget of the page used for the first estimate
+    top_terms: int = 24                         # requirement terms that drive coverage
+    use_embeddings: bool = False                # use the configured embeddings provider for the semantic component
+
+
 @dataclass(frozen=True)
 class TailoringSettings:
     """Resume tailoring (`tailor`; it only ever runs on request, one job per click)."""
 
-    llm_enabled: bool = True              # false: deterministic selection only, no model call
+    mode: str = "classic"                 # classic (today's behaviour, the default) | dynamic (v18b block renderer + engine)
+    dynamic: DynamicTailoringSettings = field(default_factory=DynamicTailoringSettings)
+    fresh_profile_mode: str = "classic"   # what a brand-new profile starts in; "dynamic" only when the v18b evaluation gate passed
+
+    llm_enabled: bool = True             # false: deterministic selection only, no model call
     provider: str = "gemini"              # gemini | anthropic (anthropic needs ANTHROPIC_API_KEY, off by default)
     model: str = "gemini-2.5-pro"         # advice model (recipe / variant / keywords / ranking), never free text
     fallback_model: str = "gemini-3.8-flash"   # used on errors or budget exhaustion

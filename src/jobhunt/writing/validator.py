@@ -306,7 +306,7 @@ def validate_letter(
     # numbers: by value ("60,000" equals "~60k"); spelled numbers must be known too, or equal the number of cited entries
     known_values = number_values(evidence) | spelled_values(evidence)
     cited_entries = {facts[fid].entry or fid for fid in known if facts[fid].kind in {"project_bullet", "experience_bullet", "project",
-                                                                                    "experience"}}
+                                                                                    "experience", "user_project", "user_experience"}}
     entry_count = float(len(cited_entries))
     for match in _DIGIT_VALUE.finditer(body):
         raw = match.group(1).replace(",", "").rstrip(".")

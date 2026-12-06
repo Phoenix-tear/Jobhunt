@@ -60,6 +60,7 @@ class Bases:
 
 def load_bases(config: Config) -> Bases:
     from jobhunt.profile import get_profile
+    from jobhunt.profile.model import BaseResume
 
     p = get_profile(config)
     resume_dir = config.resolve_path(config.profiles.resume_dir)
@@ -72,9 +73,13 @@ def load_bases(config: Config) -> Bases:
     for base in base_entries:
         path = config.resolve_path(base.tex_path)
         if not path.is_file():
-            fallback = resume_dir / f"resume_{base.id}.tex"
-            if fallback.is_file():
-                path = fallback
+            mapped = config.profiles.files.get(base.id)
+            if mapped and (resume_dir / mapped).is_file():
+                path = resume_dir / mapped
+            else:
+                fallback = resume_dir / f"resume_{base.id}.tex"
+                if fallback.is_file():
+                    path = fallback
         if path.is_file():
             docs[base.id] = parse(path.read_text(encoding="utf-8"))
             per_resume[base.id] = fact_module.extract(base.id, docs[base.id])
@@ -84,6 +89,13 @@ def load_bases(config: Config) -> Bases:
         if (profile_dir / "facts.json").is_file() else []
     ticks = {item["id"]: bool(item.get("ticked")) for item in stored}
     ticks.update(fact_module.read_ticks(profile_dir / "facts_tex.md"))      # your edits win
+    from jobhunt.profile import user_facts
+
+    user_store = user_facts.load_store(user_facts.store_path(profile_dir))      # facts you added in Settings (v17)
+    if user_store["facts"]:
+        extra, extra_ticks = user_facts.to_tex_facts(user_store, {f.id: f.kind for f in merged})
+        merged = [*merged, *extra]
+        ticks.update(extra_ticks)
     return Bases(docs, per_resume, merged, ticks)
 
 
@@ -350,10 +362,17 @@ class Tailor:
     # -- public ------------------------------------------------------------------------------------
 
     def tailor(self, job_id: int, *, base: str | None = None, rephrase: bool | None = None,   # noqa: ARG002
-               use_llm: bool = True, force: bool = False, dry_run_dir: Path | None = None) -> TailorResult:
+               use_llm: bool = True, force: bool = False, dry_run_dir: Path | None = None, mode: str | None = None,
+               locks: frozenset[str] | set[str] | tuple[str, ...] = (), excludes: frozenset[str] | set[str] | tuple[str, ...] = (),
+               dynamic_options: Any | None = None) -> TailorResult:
         """`dry_run_dir`: build everything (deterministic path only) into that folder and store NOTHING: no database row,
-        no R-number, no file under data/tailored."""
+        no R-number, no file under data/tailored.
+
+        `mode`: "classic" (the default behaviour, untouched) or "dynamic" (v18b); None uses `tailoring.mode`.
+        `locks` / `excludes` (fact ids) only apply to dynamic mode."""
         settings = self.config.tailoring
+        if (mode or settings.mode) == "dynamic":
+            return self._tailor_dynamic(job_id, base, use_llm, force, dry_run_dir, locks, excludes, dynamic_options)
         if base is not None:
             if base not in self.bases.docs:
                 raise LookupError(f"base resume '{base}' not found: put resume_{base}.tex in {self.config.profiles.resume_dir}/")
@@ -418,6 +437,53 @@ class Tailor:
             self._compose(result, job, keywords, recipe_name, recipe, base_name, variants, advice, weights)
         finally:
             self._scratch = None
+        if dry_run_dir is not None:
+            result.change_summary = self._change_summary(result)
+            return result
+        self._store(result)
+        return result
+
+    def _tailor_dynamic(self, job_id: int, base: str | None, use_llm: bool, force: bool, dry_run_dir: Path | None,
+                        locks: Any, excludes: Any, options: Any | None) -> TailorResult:
+        from jobhunt.tailoring.dynamic import engine as dynamic
+
+        if dry_run_dir is not None:
+            use_llm, force = False, True
+        job = job_from_db(self.connection, job_id)
+        if base is not None and base not in self.bases.docs:
+            raise LookupError(f"base resume '{base}' not found: put resume_{base}.tex in {self.config.profiles.resume_dir}/")
+        # the same base choice as classic: the recipe that matches the job names its base resume
+        keywords = list(job_keyword_weights(job.title, job.description))[:KEYWORD_LIMIT]
+        recipe_name = select_recipe(self.config, job, keywords, set(self.bases.docs))
+        recipe = self.config.tailoring.recipes.get(recipe_name)
+        recipe_base = recipe.base if recipe is not None else None
+        base_name = base or (recipe_base if recipe_base in self.bases.docs else None) or \
+            (job.recommended if job.recommended in self.bases.docs else None) or \
+            (self.config.profiles.authoritative if self.config.profiles.authoritative in self.bases.docs else None) or \
+            next(iter(self.bases.docs), "")
+        if base_name not in self.bases.docs:
+            raise LookupError("no base resume found: dynamic tailoring needs a base .tex to learn your layout from")
+        opts = options or dynamic.DynamicOptions()
+        opts = replace(opts, recipe_name=recipe_name, recipe_variant=recipe.summary_variant if recipe is not None else "")
+        opts = replace(opts, locks=frozenset(locks) | opts.locks, excludes=frozenset(excludes) | opts.excludes)             if hasattr(opts, "locks") else dynamic.DynamicOptions(frozenset(locks), frozenset(excludes))
+        support = dynamic.dynamic_support(self, base_name)
+        if not support.can_tailor:
+            raise LookupError(f"Dynamic tailoring is not available for '{base_name}': " + "; ".join(support.reasons[:3]))
+        pool = dynamic.build_pool_for(self, base_name, support)
+        key = dynamic.cache_key(self, job, base_name, pool, opts, use_llm)
+        if not force:
+            cached = self._cached(key)
+            if cached is not None:
+                return cached
+        version = self._next_version(job_id)
+        if dry_run_dir is not None:
+            folder = dry_run_dir / f"{slug(job.company)}-{slug(job.title)}-{job.job_id}"
+        else:
+            folder = self.config.resolve_path("data/tailored") / f"{slug(job.company)}-{slug(job.title)}-{job.job_id}" / f"v{version}"
+        folder.mkdir(parents=True, exist_ok=True)
+        result = dynamic.run_dynamic(self, job, base_name, opts, use_llm=use_llm, folder=folder, version=version,
+                                     support=support, pool=pool)
+        result.cache_key = key
         if dry_run_dir is not None:
             result.change_summary = self._change_summary(result)
             return result
@@ -819,7 +885,10 @@ class Tailor:
                     model, system_instruction=ADVICE_SYSTEM, user_text=user, response_schema=ADVICE_SCHEMA,
                     thinking_level=thinking, max_output_tokens=settings.max_output_tokens, temperature=0.0)
             except GeminiError as error:
-                note += f"{model} failed ({str(error)[:80]}); "
+                if self.ledger is not None:
+                    from jobhunt.matching.gemini_status import record_gemini_outcome
+                    record_gemini_outcome(self.ledger._connection, ok=False, error=error, now=self.clock())
+                note += f"{model} failed ({str(error)[:200]}); "
                 continue
             tokens_in += answer.input_tokens
             tokens_out += answer.output_tokens

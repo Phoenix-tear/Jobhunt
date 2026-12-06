@@ -42,6 +42,11 @@ class DemoGeminiStub:
             "gemini-1.5-flash",
         ]
 
+    def list_model_infos(self) -> list[Any]:
+        from jobhunt.matching.gemini import ModelInfo
+
+        return [ModelInfo(name, ("generateContent",)) for name in self.list_models()]
+
     def generate_json(self, model: str, *, system_instruction: str, user_text: str, response_schema: dict[str, Any], **kwargs: Any) -> Any:
         from dataclasses import dataclass
 
@@ -75,6 +80,44 @@ class DemoGeminiStub:
                 "projects": ["Distributed Cache", "FinVoice Agent"],
                 "missing": [],
             }
+        elif "candidates" in str(response_schema) or "fact extractor" in system_instruction.lower():
+            writeup = ""
+            if "DETAIL WRITE-UP:" in user_text:
+                writeup = user_text.split("DETAIL WRITE-UP:", 1)[1].strip()
+            else:
+                writeup = user_text
+
+            candidates: list[dict[str, Any]] = []
+            sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", writeup) if s.strip()]
+            for s in sentences:
+                clean = re.sub(r"\s+", " ", s).rstrip(".")
+                if 20 <= len(clean) <= 220:
+                    nums = re.findall(r"\b\d+(?:,\d{3})*(?:\.\d+)?(?:k|m|b|x|ms|%)?\b", clean, re.I)
+                    metric = nums[0] if nums else None
+                    skills = [w for w in ["Go", "Raft", "gRPC", "Python", "FastAPI", "PostgreSQL", "Rust", "eBPF", "TypeScript", "Node.js", "Redis", "Docker", "React"] if w.lower() in clean.lower()]
+                    candidates.append({
+                        "text": clean + ".",
+                        "skills": skills or ["Go"],
+                        "metric": metric,
+                        "evidence_quote": clean,
+                        "style_tags": ["backend", "performance"],
+                        "variants": [clean + "."],
+                    })
+                    if len(candidates) >= 4:
+                        break
+
+            if not candidates and sentences:
+                c0 = sentences[0].rstrip(".")
+                candidates.append({
+                    "text": c0 + ".",
+                    "skills": [],
+                    "metric": None,
+                    "evidence_quote": c0,
+                    "style_tags": ["backend"],
+                    "variants": [],
+                })
+
+            mock_data = {"candidates": candidates}
         elif "role" in (system_instruction + " " + user_text).lower():
             mock_data = {
                 "role_families": [
@@ -127,6 +170,7 @@ def setup_demo_workspace(config: Config) -> Config:
     try:
         apply_migrations(connection, config.migrations_directory)
         _seed_demo_jobs_if_empty(connection, fixtures_dir / "jobs.json")
+        _seed_demo_projects_if_empty(connection, fixtures_dir / "projects.json", demo_dir / "profile")
     finally:
         connection.close()
 
@@ -142,6 +186,13 @@ def setup_demo_workspace(config: Config) -> Config:
         database_path=str(demo_db_path),
         profiles=profiles_cfg,
     )
+    if not (demo_dir / "profile" / "facts_tex.md").is_file():
+        try:
+            from jobhunt.matching.profiles import build_tex_facts
+
+            build_tex_facts(demo_config, [])
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Failed to build demo facts_tex.md: %s", exc)
     return demo_config
 
 
@@ -190,3 +241,22 @@ def _seed_demo_jobs_if_empty(connection: sqlite3.Connection, jobs_json_path: Pat
             """,
             (job_id, now),
         )
+
+
+def _seed_demo_projects_if_empty(connection: sqlite3.Connection, projects_json_path: Path, profile_dir: Path) -> None:
+    try:
+        count = connection.execute("SELECT COUNT(*) FROM projects").fetchone()[0]
+    except sqlite3.OperationalError:
+        return
+    if count > 0 or not projects_json_path.is_file():
+        return
+
+    projects = json.loads(projects_json_path.read_text(encoding="utf-8"))
+    from jobhunt.projects.service import create_project
+
+    for p in projects:
+        try:
+            create_project(connection, profile_dir, p, profile_id="default")
+        except Exception as exc:
+            logger.warning("Failed to seed demo project %s: %s", p.get("slug"), exc)
+

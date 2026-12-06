@@ -365,7 +365,7 @@ describe('location policy', () => {
     const api = mockApi({ 'GET /api/jobs': () => page(), 'GET /api/facets': () => EMPTY_FACETS })
     renderWithProviders(<JobsPage />, '/jobs')
     await screen.findByText('Backend Intern')
-    await user.click(within(screen.getByRole('group', { name: 'Location' })).getByRole('checkbox', { name: /^India/ }))
+    await user.click(within(screen.getByRole('group', { name: /Location/ })).getByRole('checkbox', { name: /^India/ }))
     await waitFor(() => expect(api.lastCall('GET', '/api/jobs')?.url.searchParams.getAll('location_fit')).toEqual(['india']))
     await user.click(screen.getByRole('checkbox', { name: /show other locations/i }))
     await waitFor(() => expect(api.lastCall('GET', '/api/jobs')?.url.searchParams.get('include_other_locations')).toBe('true'))

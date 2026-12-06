@@ -47,17 +47,17 @@ function CheckGroup({
 }) {
   return (
     <fieldset className="space-y-1">
-      <legend className="mb-1 text-xs font-semibold uppercase tracking-wide text-stone-500 dark:text-stone-400">{legend}</legend>
+      <legend className="mb-1 text-xs font-semibold uppercase tracking-wide text-text-muted">{legend}</legend>
       {options.map((option) => (
-        <label key={option.value} className="flex cursor-pointer items-center gap-2 rounded px-1 py-0.5 text-sm hover:bg-stone-100 dark:hover:bg-stone-800">
+        <label key={option.value} className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-0.5 text-sm text-text hover:bg-surface-raised transition-colors">
           <input
             type="checkbox"
-            className="size-4 accent-brand-700"
+            className="size-4 accent-accent"
             checked={selected.includes(option.value)}
             onChange={() => onToggle(option.value)}
           />
           <span className="flex-1 truncate">{option.label}</span>
-          {option.count !== null ? <span className="text-xs tabular-nums text-stone-400">{option.count.toLocaleString()}</span> : null}
+          {option.count !== null ? <span className="text-xs tabular-nums text-text-muted font-mono">{option.count.toLocaleString()}</span> : null}
         </label>
       ))}
     </fieldset>
@@ -66,11 +66,11 @@ function CheckGroup({
 
 function Toggle({ label, checked, onChange, hint }: { label: string; checked: boolean; onChange: (value: boolean) => void; hint?: string }) {
   return (
-    <label className="flex cursor-pointer items-start gap-2 rounded px-1 py-0.5 text-sm hover:bg-stone-100 dark:hover:bg-stone-800">
-      <input type="checkbox" className="mt-0.5 size-4 accent-brand-700" checked={checked} onChange={(event) => onChange(event.target.checked)} />
-      <span>
+    <label className="flex cursor-pointer items-start gap-2 rounded px-1.5 py-0.5 text-sm text-text hover:bg-surface-raised transition-colors">
+      <input type="checkbox" className="mt-0.5 size-4 accent-accent" checked={checked} onChange={(event) => onChange(event.target.checked)} />
+      <span className="flex-1">
         {label}
-        {hint ? <span className="ml-1 text-xs tabular-nums text-stone-400">{hint}</span> : null}
+        {hint ? <span className="ml-1 text-xs tabular-nums text-text-muted font-mono">({hint})</span> : null}
       </span>
     </label>
   )
@@ -86,21 +86,21 @@ export function FilterSidebar({ filters, facets, onChange, onClear, canClear }: 
     : countries.filter((country, index) => index < COUNTRY_PREVIEW || selectedCountries.has(country.value))
 
   return (
-    <form aria-label="Filters" className="space-y-5" onSubmit={(event) => event.preventDefault()}>
+    <form aria-label="Filters" className="space-y-5 text-text" onSubmit={(event) => event.preventDefault()}>
       <fieldset className="space-y-1" aria-label="Category">
-        <legend className="mb-1 text-xs font-semibold uppercase tracking-wide text-stone-500 dark:text-stone-400">Category</legend>
+        <legend className="mb-1 text-xs font-semibold uppercase tracking-wide text-text-muted">Category</legend>
         {CATEGORY_OPTIONS.map((option) => (
-          <label key={option.value} title={option.hint} className="flex cursor-pointer items-center gap-2 rounded px-1 py-0.5 text-sm hover:bg-stone-100 dark:hover:bg-stone-800">
+          <label key={option.value} title={option.hint} className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-0.5 text-sm text-text hover:bg-surface-raised transition-colors">
             <input
               type="radio"
               name="category"
-              className="size-4 accent-brand-700"
+              className="size-4 accent-accent"
               checked={filters.category === option.value}
               onChange={() => onChange({ category: option.value })}
             />
             <span className="flex-1">{option.label}</span>
             {facets?.category_counts ? (
-              <span className="text-xs tabular-nums text-stone-400" data-testid={`category-count-${option.value}`}>
+              <span className="text-xs tabular-nums text-text-muted font-mono" data-testid={`category-count-${option.value}`}>
                 {(countOf(facets.category_counts, option.value) ?? 0).toLocaleString()}
               </span>
             ) : null}
@@ -109,7 +109,7 @@ export function FilterSidebar({ filters, facets, onChange, onClear, canClear }: 
       </fieldset>
 
       <fieldset className="space-y-1" aria-label="Freshness">
-        <legend className="mb-1 text-xs font-semibold uppercase tracking-wide text-stone-500 dark:text-stone-400">Freshness</legend>
+        <legend className="mb-1 text-xs font-semibold uppercase tracking-wide text-text-muted">Freshness</legend>
         {FRESHNESS_OPTIONS.map((option) => (
           <Toggle
             key={option.value}
@@ -119,7 +119,7 @@ export function FilterSidebar({ filters, facets, onChange, onClear, canClear }: 
             hint={facets?.freshness_bands ? String(countOf(facets.freshness_bands, option.value) ?? 0) : undefined}
           />
         ))}
-        <p className="px-1 text-[11px] text-stone-400">Stale jobs move to the Auto-hidden tab.</p>
+        <p className="px-1 text-[11px] text-text-muted">Stale jobs move to the Auto-hidden tab.</p>
       </fieldset>
 
       <div className="space-y-1">
@@ -127,8 +127,8 @@ export function FilterSidebar({ filters, facets, onChange, onClear, canClear }: 
         <Toggle label="Show dismissed" checked={filters.includeDismissed} onChange={(value) => onChange({ includeDismissed: value })} />
       </div>
 
-      <fieldset className="space-y-1">
-        <legend className="mb-1 text-xs font-semibold uppercase tracking-wide text-stone-500 dark:text-stone-400">Location</legend>
+      <fieldset className="space-y-1" aria-label="Location policy">
+        <legend className="mb-1 text-xs font-semibold uppercase tracking-wide text-text-muted">Location</legend>
         {(
           [
             ['india', 'India'],
@@ -156,8 +156,8 @@ export function FilterSidebar({ filters, facets, onChange, onClear, canClear }: 
         />
       </fieldset>
 
-      <fieldset className="space-y-1">
-        <legend className="mb-1 text-xs font-semibold uppercase tracking-wide text-stone-500 dark:text-stone-400">Remote &amp; workplace</legend>
+      <fieldset className="space-y-1" aria-label="Workplace">
+        <legend className="mb-1 text-xs font-semibold uppercase tracking-wide text-text-muted">Remote &amp; workplace</legend>
         <Toggle label="Remote only" checked={filters.remote} onChange={(value) => onChange({ remote: value })} hint={facets ? facets.remote.toLocaleString() : undefined} />
         <Toggle
           label="Remote open to India"
@@ -229,7 +229,11 @@ export function FilterSidebar({ filters, facets, onChange, onClear, canClear }: 
           }))}
         />
         {countries.length > COUNTRY_PREVIEW ? (
-          <button type="button" className="mt-1 px-1 text-xs font-medium text-brand-700 hover:underline dark:text-brand-100" onClick={() => setShowAllCountries((value) => !value)}>
+          <button
+            type="button"
+            className="mt-1 px-1 text-xs font-semibold text-accent hover:underline cursor-pointer"
+            onClick={() => setShowAllCountries((value) => !value)}
+          >
             {showAllCountries ? 'Show fewer' : `Show all ${countries.length}`}
           </button>
         ) : null}
@@ -246,7 +250,7 @@ export function FilterSidebar({ filters, facets, onChange, onClear, canClear }: 
         type="button"
         onClick={onClear}
         disabled={!canClear}
-        className="w-full rounded-md border border-stone-300 px-3 py-1.5 text-sm font-medium enabled:hover:bg-stone-200 disabled:cursor-not-allowed disabled:opacity-50 dark:border-stone-700 dark:enabled:hover:bg-stone-800"
+        className="w-full rounded-md border border-border bg-surface px-3 py-1.5 text-sm font-medium text-text enabled:hover:bg-surface-raised disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer transition-colors shadow-xs focus-visible:ring-2 focus-visible:ring-focus-ring"
       >
         Clear filters
       </button>

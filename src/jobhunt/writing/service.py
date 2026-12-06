@@ -34,8 +34,11 @@ from jobhunt.writing.voice import VoiceSamples, load_voice
 
 PROMPT_VERSION = "write-v1"
 STAGED_PROMPT_VERSION = "write-v3"
-FACT_KINDS = {"experience", "experience_bullet", "project", "project_bullet", "education", "skill", "certification",
-              "achievement", "headline", "language"}
+FACT_KINDS = {
+    "experience", "experience_bullet", "project", "project_bullet", "education", "skill", "certification",
+    "achievement", "headline", "language",
+    "user_experience", "user_project", "user_education", "user_skill", "user_achievement", "user_certification", "user_other",
+}
 MAX_QUESTION_CHARS = 1200
 PURPOSE = "write"
 
@@ -264,6 +267,8 @@ class WritingService:
                         name, system_instruction=SYSTEM, user_text=prompt, response_schema=WRITING_SCHEMA,
                         thinking_level=thinking, max_output_tokens=settings.max_output_tokens, temperature=0.3)
                 except GeminiError as error:
+                    from jobhunt.matching.gemini_status import record_gemini_outcome
+                    record_gemini_outcome(self.connection, ok=False, error=error)
                     message += f"{name} failed ({str(error)[:80]}); "
                     continue
                 spent_in += answer.input_tokens

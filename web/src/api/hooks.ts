@@ -30,6 +30,14 @@ import type {
   WritingText,
   SetupState,
   AuditReviewState,
+  ProjectItem,
+  ProjectsListResponse,
+  ProjectDetailResponse,
+  SuggestFactsResponse,
+  CandidateFactItem,
+  CompareResponse,
+  EvidenceGapsResponse,
+  TailoringSettingsView,
 } from './types'
 
 export const PAGE_SIZE = 25
@@ -40,6 +48,8 @@ export const queryKeys = {
   facets: ['facets'] as const,
   board: ['board'] as const,
   health: ['health'] as const,
+  projects: (params?: Record<string, any>) => ['projects', params] as const,
+  project: (id: number) => ['project', id] as const,
 }
 
 export function useJobs(filters: JobFilters) {
@@ -246,10 +256,30 @@ export function useTailorJob() {
   const client = useQueryClient()
   return useMutation({
     // `force: true` is the explicit "Re-tailor": it creates a NEW version and keeps the old ones
-    mutationFn: ({ jobId, base, force }: { jobId: number; base?: 'ai' | 'fullstack' | 'backend'; force?: boolean }) =>
+    mutationFn: ({
+      jobId,
+      base,
+      force,
+      mode,
+      locks,
+      excludes,
+    }: {
+      jobId: number
+      base?: 'ai' | 'fullstack' | 'backend'
+      force?: boolean
+      mode?: 'classic' | 'dynamic'
+      locks?: string[]
+      excludes?: string[]
+    }) =>
       requestJson<TailoredResume>(`/api/jobs/${jobId}/tailor`, {
         method: 'POST',
-        body: JSON.stringify({ ...(base ? { base } : {}), ...(force ? { force: true } : {}) }),
+        body: JSON.stringify({
+          ...(base ? { base } : {}),
+          ...(force ? { force: true } : {}),
+          ...(mode ? { mode } : {}),
+          ...(locks && locks.length ? { locks } : {}),
+          ...(excludes && excludes.length ? { excludes } : {}),
+        }),
       }),
     onSettled: () => {
       void client.invalidateQueries({ queryKey: ['resumes'] })
@@ -257,6 +287,42 @@ export function useTailorJob() {
       void client.invalidateQueries({ queryKey: ['tailoring-status'] })
       void client.invalidateQueries({ queryKey: ['health'] })
     },
+  })
+}
+
+/** Requirements of a job that no approved fact shows (dynamic mode); read-only, nothing is tailored. */
+export function useEvidenceGaps(jobId: number | null, enabled = true) {
+  return useQuery({
+    queryKey: ['evidence-gaps', jobId],
+    queryFn: () => requestJson<EvidenceGapsResponse>(`/api/jobs/${jobId}/evidence-gaps`),
+    enabled: enabled && jobId !== null,
+  })
+}
+
+/** Classic and dynamic side by side as dry runs (nothing is stored). */
+export function useCompareTailoring() {
+  return useMutation({
+    mutationFn: ({ jobId, locks, excludes }: { jobId: number; locks?: string[]; excludes?: string[] }) =>
+      requestJson<CompareResponse>(`/api/jobs/${jobId}/tailor/compare`, {
+        method: 'POST',
+        body: JSON.stringify({ locks: locks ?? [], excludes: excludes ?? [] }),
+      }),
+  })
+}
+
+export function useTailoringSettings() {
+  return useQuery({
+    queryKey: ['tailoring-settings'],
+    queryFn: () => requestJson<TailoringSettingsView>('/api/settings/tailoring'),
+  })
+}
+
+export function useUpdateTailoringSettings() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (body: Record<string, unknown>) =>
+      requestJson<TailoringSettingsView & { status: string }>('/api/settings/tailoring', { method: 'PUT', body: JSON.stringify(body) }),
+    onSuccess: () => void client.invalidateQueries({ queryKey: ['tailoring-settings'] }),
   })
 }
 
@@ -713,6 +779,137 @@ export function useUndoAuditItem() {
     },
   })
 }
+
+export function useProjects(params?: { status?: string; q?: string; stack?: string; flagship?: boolean }) {
+  const query = new URLSearchParams()
+  if (params?.status && params.status !== 'all') query.set('status', params.status)
+  if (params?.q?.trim()) query.set('q', params.q.trim())
+  if (params?.stack?.trim()) query.set('stack', params.stack.trim())
+  if (params?.flagship) query.set('flagship', 'true')
+  const qs = query.toString()
+  const path = qs ? `/api/projects?${qs}` : '/api/projects'
+  return useQuery({
+    queryKey: queryKeys.projects(params),
+    queryFn: () => requestJson<ProjectsListResponse>(path),
+  })
+}
+
+export function useProject(id: number | null) {
+  return useQuery({
+    queryKey: queryKeys.project(id ?? -1),
+    queryFn: () => requestJson<ProjectDetailResponse>(`/api/projects/${id}`),
+    enabled: id !== null && id > 0,
+  })
+}
+
+export function useCreateProject() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (project: Partial<ProjectItem>) =>
+      requestJson<{ status: string; project: ProjectItem }>('/api/projects', {
+        method: 'POST',
+        body: JSON.stringify(project),
+      }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['projects'] })
+    },
+  })
+}
+
+export function useUpdateProject() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, ...patch }: Partial<ProjectItem> & { id: number }) =>
+      requestJson<{ status: string; project: ProjectItem }>(`/api/projects/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify(patch),
+      }),
+    onSuccess: (data) => {
+      void client.invalidateQueries({ queryKey: ['projects'] })
+      void client.invalidateQueries({ queryKey: queryKeys.project(data.project.id) })
+    },
+  })
+}
+
+export function useArchiveProject() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, archive }: { id: number; archive: boolean }) =>
+      requestJson<{ status: string; project: ProjectItem }>(`/api/projects/${id}/archive`, {
+        method: 'POST',
+        body: JSON.stringify({ archive }),
+      }),
+    onSuccess: (data) => {
+      void client.invalidateQueries({ queryKey: ['projects'] })
+      void client.invalidateQueries({ queryKey: queryKeys.project(data.project.id) })
+    },
+  })
+}
+
+export function useSuggestProjectFacts() {
+  return useMutation({
+    mutationFn: (projectId: number) =>
+      requestJson<SuggestFactsResponse>(`/api/projects/${projectId}/suggest-facts`, {
+        method: 'POST',
+      }),
+  })
+}
+
+export function useSplitProjectSentences() {
+  return useMutation({
+    mutationFn: (projectId: number) =>
+      requestJson<SuggestFactsResponse>(`/api/projects/${projectId}/split-sentences`, {
+        method: 'POST',
+      }),
+  })
+}
+
+export function useApproveProjectFact() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({
+      projectId,
+      candidate,
+      sourceQuote,
+    }: {
+      projectId: number
+      candidate: CandidateFactItem
+      sourceQuote: string
+    }) =>
+      requestJson<{ status: string; approved_count: number }>(`/api/projects/${projectId}/approve-facts`, {
+        method: 'POST',
+        body: JSON.stringify({
+          candidates: [{ candidate, source_quote: sourceQuote }],
+        }),
+      }),
+    onSuccess: (_, variables) => {
+      void client.invalidateQueries({ queryKey: ['projects'] })
+      void client.invalidateQueries({ queryKey: queryKeys.project(variables.projectId) })
+    },
+  })
+}
+
+export function useApproveAllProjectFacts() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({
+      projectId,
+      candidates,
+    }: {
+      projectId: number
+      candidates: Array<{ candidate: CandidateFactItem; source_quote: string }>
+    }) =>
+      requestJson<{ status: string; approved_count: number; skipped_count?: number }>(
+        `/api/projects/${projectId}/approve-facts`,
+        { method: 'POST', body: JSON.stringify({ candidates, mode: 'approve_all' }) },
+      ),
+    onSuccess: (_, variables) => {
+      void client.invalidateQueries({ queryKey: ['projects'] })
+      void client.invalidateQueries({ queryKey: queryKeys.project(variables.projectId) })
+    },
+  })
+}
+
 
 
 

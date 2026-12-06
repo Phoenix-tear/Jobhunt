@@ -3,8 +3,40 @@
 /* Class-based dark mode: <html class="dark"> (set before first paint in index.html). */
 @custom-variant dark (&:where(.dark, .dark *));
 
-@theme {
-  --font-sans: "Inter Variable", Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+:root {
+  --color-background: #fafaf9;
+  --color-surface: #ffffff;
+  --color-surface-raised: #f5f5f4;
+  --color-surface-hover: #f0eeed;
+  --color-border: #94908d;
+  --color-border-subtle: #e7e5e4;
+  --color-border-strong: #78716c;
+  --color-text: #1c1917;
+  --color-text-muted: #57534e;
+  --color-accent: #0f766e;
+  --color-accent-hover: #115e59;
+  --color-accent-soft: #e6fffa;
+  --color-on-accent: #ffffff;
+  --color-on-accent-soft: #0f766e;
+  --color-success: #15803d;
+  --color-success-soft: #dcfce7;
+  --color-on-success: #ffffff;
+  --color-on-success-soft: #14532d;
+  --color-warning: #b45309;
+  --color-warning-soft: #fef3c7;
+  --color-on-warning: #ffffff;
+  --color-on-warning-soft: #78350f;
+  --color-danger: #b91c1c;
+  --color-danger-soft: #fee2e2;
+  --color-on-danger: #ffffff;
+  --color-on-danger-soft: #7f1d1d;
+  --color-info: #0369a1;
+  --color-info-soft: #e0f2fe;
+  --color-on-info: #ffffff;
+  --color-on-info-soft: #0c4a6e;
+  --color-focus-ring: #0f766e;
+
+  /* Brand backward compatibility */
   --color-brand-50: #f0fdfa;
   --color-brand-100: #ccfbf1;
   --color-brand-500: #14b8a6;
@@ -12,6 +44,95 @@
   --color-brand-700: #0f766e;
   --color-brand-800: #115e59;
   --color-brand-900: #134e4a;
+  --color-brand-950: #042f2e;
+}
+
+.dark {
+  --color-background: #0c0a09;
+  --color-surface: #1c1917;
+  --color-surface-raised: #292524;
+  --color-surface-hover: #322e2b;
+  --color-border: #78716c;
+  --color-border-subtle: #292524;
+  --color-border-strong: #a8a29e;
+  --color-text: #f5f5f4;
+  --color-text-muted: #a8a29e;
+  --color-accent: #14b8a6;
+  --color-accent-hover: #2dd4bf;
+  --color-accent-soft: #042f2e;
+  --color-on-accent: #042f2e;
+  --color-on-accent-soft: #5eead4;
+  --color-success: #22c55e;
+  --color-success-soft: #052e16;
+  --color-on-success: #052e16;
+  --color-on-success-soft: #86efac;
+  --color-warning: #f59e0b;
+  --color-warning-soft: #451a03;
+  --color-on-warning: #451a03;
+  --color-on-warning-soft: #fde68a;
+  --color-danger: #dc2626;
+  --color-danger-soft: #450a0a;
+  --color-on-danger: #ffffff;
+  --color-on-danger-soft: #fca5a5;
+  --color-info: #38bdf8;
+  --color-info-soft: #082f49;
+  --color-on-info: #082f49;
+  --color-on-info-soft: #7dd3fc;
+  --color-focus-ring: #2dd4bf;
+
+  --color-brand-50: #042f2e;
+  --color-brand-100: #0d3836;
+  --color-brand-500: #14b8a6;
+  --color-brand-600: #2dd4bf;
+  --color-brand-700: #5eead4;
+  --color-brand-800: #99f6e4;
+  --color-brand-900: #ccfbf1;
+  --color-brand-950: #042f2e;
+}
+
+@theme {
+  --font-sans: "Inter Variable", Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
+  --color-background: var(--color-background);
+  --color-surface: var(--color-surface);
+  --color-surface-raised: var(--color-surface-raised);
+  --color-surface-hover: var(--color-surface-hover);
+  --color-border: var(--color-border);
+  --color-border-subtle: var(--color-border-subtle);
+  --color-border-strong: var(--color-border-strong);
+  --color-text: var(--color-text);
+  --color-text-muted: var(--color-text-muted);
+  --color-accent: var(--color-accent);
+  --color-accent-hover: var(--color-accent-hover);
+  --color-accent-soft: var(--color-accent-soft);
+  --color-on-accent: var(--color-on-accent);
+  --color-on-accent-soft: var(--color-on-accent-soft);
+  --color-success: var(--color-success);
+  --color-success-soft: var(--color-success-soft);
+  --color-on-success: var(--color-on-success);
+  --color-on-success-soft: var(--color-on-success-soft);
+  --color-warning: var(--color-warning);
+  --color-warning-soft: var(--color-warning-soft);
+  --color-on-warning: var(--color-on-warning);
+  --color-on-warning-soft: var(--color-on-warning-soft);
+  --color-danger: var(--color-danger);
+  --color-danger-soft: var(--color-danger-soft);
+  --color-on-danger: var(--color-on-danger);
+  --color-on-danger-soft: var(--color-on-danger-soft);
+  --color-info: var(--color-info);
+  --color-info-soft: var(--color-info-soft);
+  --color-on-info: var(--color-on-info);
+  --color-on-info-soft: var(--color-on-info-soft);
+  --color-focus-ring: var(--color-focus-ring);
+
+  --color-brand-50: var(--color-brand-50);
+  --color-brand-100: var(--color-brand-100);
+  --color-brand-500: var(--color-brand-500);
+  --color-brand-600: var(--color-brand-600);
+  --color-brand-700: var(--color-brand-700);
+  --color-brand-800: var(--color-brand-800);
+  --color-brand-900: var(--color-brand-900);
+  --color-brand-950: var(--color-brand-950);
 }
 
 html {
@@ -21,13 +142,14 @@ html {
 }
 
 body {
-  @apply bg-stone-50 text-stone-900 dark:bg-stone-950 dark:text-stone-100;
+  background-color: var(--color-background);
+  color: var(--color-text);
   min-height: 100dvh;
 }
 
 /* Visible, consistent keyboard focus everywhere. */
 :focus-visible {
-  outline: 2px solid var(--color-brand-600);
+  outline: 2px solid var(--color-focus-ring);
   outline-offset: 2px;
   border-radius: 4px;
 }

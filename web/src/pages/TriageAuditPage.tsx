@@ -2,12 +2,13 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useLabelAuditItem, useTriageAudit, useUndoAuditItem } from '../api/hooks'
 import type { AuditItem } from '../api/types'
+import { HelpDialog } from '../components/ui'
 
 const CUE_REGEX =
   /\b(\d+\+?\s*(?:-\s*\d+\+?\s*)?(?:years?|yrs?)|US only|United States only|USA only|remote in US|remote - US|must reside in the US|must be based in the US|North America only|India|Bangalore|Bengaluru|Hyderabad|Pune|Mumbai|Delhi|Noida|Gurgaon|intern|internship|graduate|new grad|entry level|junior|associate|senior|lead|principal|staff|director|avp|vp)\b/gi
 
 function renderHighlightedSnippet(snippet: string): React.ReactNode {
-  if (!snippet) return <span className="italic text-stone-400">No snippet text</span>
+  if (!snippet) return <span className="italic text-text-muted">No snippet text</span>
   const parts: React.ReactNode[] = []
   let lastIndex = 0
   let match: RegExpExecArray | null
@@ -20,7 +21,7 @@ function renderHighlightedSnippet(snippet: string): React.ReactNode {
     parts.push(
       <mark
         key={match.index}
-        className="rounded bg-amber-100 px-1 font-semibold text-amber-900 dark:bg-amber-900/50 dark:text-amber-200"
+        className="rounded-sm bg-warning-soft px-1 font-semibold text-on-warning-soft border border-warning/40"
       >
         {match[0]}
       </mark>
@@ -33,6 +34,18 @@ function renderHighlightedSnippet(snippet: string): React.ReactNode {
   return <>{parts}</>
 }
 
+const AUDIT_SHORTCUTS = [
+  { key: '1', description: 'Vote Local Right' },
+  { key: '2', description: 'Vote Gemini Right' },
+  { key: '3', description: 'Vote Both Wrong' },
+  { key: '4', description: 'Vote Unsure' },
+  { key: '5', description: 'Vote Both Right' },
+  { key: '←', description: 'Previous item' },
+  { key: '→', description: 'Next item / Skip' },
+  { key: 'u', description: 'Undo verdict on current/previous item' },
+  { key: '?', description: 'Open keyboard shortcuts help' },
+]
+
 export function TriageAuditPage() {
   const { data: auditState, isLoading, error } = useTriageAudit()
   const labelMutation = useLabelAuditItem()
@@ -40,6 +53,7 @@ export function TriageAuditPage() {
 
   const [currentIndex, setCurrentIndex] = useState<number | null>(null)
   const [noteText, setNoteText] = useState('')
+  const [helpOpen, setHelpOpen] = useState(false)
 
   // Sync index once loaded
   useEffect(() => {
@@ -103,7 +117,10 @@ export function TriageAuditPage() {
       const tag = (e.target as HTMLElement)?.tagName?.toLowerCase()
       if (tag === 'input' || tag === 'textarea') return
 
-      if (e.key === '1') {
+      if (e.key === '?') {
+        e.preventDefault()
+        setHelpOpen((prev) => !prev)
+      } else if (e.key === '1') {
         e.preventDefault()
         handleVote('local_right')
       } else if (e.key === '2') {
@@ -141,7 +158,7 @@ export function TriageAuditPage() {
 
   if (isLoading) {
     return (
-      <div className="mx-auto max-w-4xl p-6 text-stone-600 dark:text-stone-300">
+      <div className="mx-auto max-w-4xl p-6 text-text-muted">
         Loading triage audit data...
       </div>
     )
@@ -149,39 +166,48 @@ export function TriageAuditPage() {
 
   if (error || !auditState) {
     return (
-      <div className="mx-auto max-w-4xl p-6 text-red-600 dark:text-red-400">
+      <div className="mx-auto max-w-4xl p-6 text-on-danger-soft font-medium">
         Failed to load audit items: {String(error)}
       </div>
     )
   }
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6 px-4 py-6">
+    <div className="mx-auto max-w-5xl space-y-6 px-4 py-6 text-text">
       {/* Top Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-stone-200 pb-4 dark:border-stone-800">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="text-xl font-bold tracking-tight text-stone-900 dark:text-stone-100">
+            <h1 className="text-xl font-bold tracking-tight text-text">
               Triage Audit Review
             </h1>
-            <span className="rounded bg-brand-100 px-2 py-0.5 text-xs font-semibold text-brand-800 dark:bg-brand-900/60 dark:text-brand-200">
+            <span className="rounded-md bg-accent-soft px-2 py-0.5 text-xs font-semibold text-on-accent-soft border border-accent/30">
               Clicks instead of CSV
             </span>
           </div>
-          <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
-            Calibrate model verdicts on disputed jobs. Labels use weight 5.0 and recompute acting rules instantly.
+          <p className="mt-1 text-xs text-text-muted">
+            Review LLM triage classification decisions against human labels to calibrate accuracy and acting rules.
           </p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setHelpOpen(true)}
+            className="rounded-md border border-border bg-surface px-2.5 py-1.5 text-xs font-semibold text-text hover:bg-surface-raised cursor-pointer shadow-xs transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring"
+            title="Keyboard shortcuts (?)"
+            aria-label="Keyboard shortcuts"
+          >
+            ?
+          </button>
           <Link
             to="/health"
-            className="rounded border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 shadow-sm hover:bg-stone-50 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-200"
+            className="rounded-md border border-border bg-surface px-3 py-1.5 text-xs font-medium text-text shadow-xs hover:bg-surface-raised cursor-pointer transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring"
           >
             ← Back to Health
           </Link>
           <Link
             to="/settings"
-            className="rounded border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 shadow-sm hover:bg-stone-50 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-200"
+            className="rounded-md border border-border bg-surface px-3 py-1.5 text-xs font-medium text-text shadow-xs hover:bg-surface-raised cursor-pointer transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring"
           >
             Settings
           </Link>
@@ -189,27 +215,27 @@ export function TriageAuditPage() {
       </div>
 
       {/* Progress & Overview Bar */}
-      <div className="rounded-lg border border-stone-200 bg-white p-4 shadow-sm dark:border-stone-800 dark:bg-stone-900">
+      <div className="rounded-xl border border-border bg-surface p-4 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-          <div className="font-semibold text-stone-800 dark:text-stone-200">
+          <div className="font-semibold text-text">
             Row {activeIndex + 1} of {auditState.total_items}
           </div>
-          <div className="text-xs text-stone-500 dark:text-stone-400">
-            {auditState.answered_count} answered ({progressPct}%) ·{' '}
-            <span className="text-emerald-600 dark:text-emerald-400">
+          <div className="text-xs text-text-muted">
+            <span className="font-mono">{auditState.answered_count}</span> answered ({progressPct}%) ·{' '}
+            <span className="text-success font-semibold font-mono">
               Gemini acc: {(auditState.gemini_accuracy * 100).toFixed(1)}% [
               {(auditState.gemini_ci[0] * 100).toFixed(0)}%–{(auditState.gemini_ci[1] * 100).toFixed(0)}%]
             </span>{' '}
             ·{' '}
-            <span className="text-blue-600 dark:text-blue-400">
+            <span className="text-accent font-semibold font-mono">
               Local acc: {(auditState.local_accuracy * 100).toFixed(1)}% [
               {(auditState.local_ci[0] * 100).toFixed(0)}%–{(auditState.local_ci[1] * 100).toFixed(0)}%]
             </span>
           </div>
         </div>
-        <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-stone-100 dark:bg-stone-800">
+        <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-surface-raised border border-border-subtle">
           <div
-            className="h-full bg-brand-600 transition-all duration-300"
+            className="h-full bg-accent transition-all duration-300 rounded-full"
             style={{ width: `${progressPct}%` }}
           />
         </div>
@@ -217,27 +243,27 @@ export function TriageAuditPage() {
 
       {/* Active Item Card */}
       {currentItem ? (
-        <div className="space-y-4 rounded-xl border border-stone-200 bg-white p-6 shadow-sm dark:border-stone-800 dark:bg-stone-900">
+        <div className="space-y-4 rounded-xl border border-border bg-surface p-6 shadow-xs text-text">
           {/* Item Meta */}
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-semibold uppercase tracking-wider text-stone-500">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-xs font-semibold uppercase tracking-wider text-text-muted">
                   {currentItem.company}
                 </span>
-                <span className="rounded bg-stone-100 px-1.5 py-0.5 text-[11px] font-medium text-stone-600 dark:bg-stone-800 dark:text-stone-300">
+                <span className="rounded-md bg-surface-raised border border-border-subtle px-1.5 py-0.5 text-[11px] font-mono text-text-muted">
                   via {currentItem.source}
                 </span>
-                <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[11px] font-medium text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300">
+                <span className="rounded-md bg-info-soft border border-info/40 px-1.5 py-0.5 text-[11px] font-semibold text-on-info-soft">
                   {currentItem.category}
                 </span>
                 {currentItem.my_verdict && (
-                  <span className="rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200">
+                  <span className="rounded-md bg-success-soft border border-success/40 px-2 py-0.5 text-[11px] font-semibold text-on-success-soft">
                     Labeled: {currentItem.my_verdict}
                   </span>
                 )}
               </div>
-              <h2 className="mt-1 text-lg font-bold text-stone-900 dark:text-stone-100">
+              <h2 className="mt-1 text-lg font-bold text-text">
                 {currentItem.title}
               </h2>
             </div>
@@ -245,18 +271,18 @@ export function TriageAuditPage() {
               href={`/jobs?q=${encodeURIComponent(currentItem.company)}`}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 rounded border border-stone-300 bg-stone-50 px-2.5 py-1 text-xs font-medium text-stone-700 hover:bg-stone-100 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-300 dark:hover:bg-stone-700"
+              className="inline-flex items-center gap-1 rounded-md border border-border bg-surface px-2.5 py-1 text-xs font-medium text-text hover:bg-surface-raised cursor-pointer shadow-xs transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring"
             >
               Open in Jobs ↗
             </a>
           </div>
 
           {/* Snippet with Highlighted Cues */}
-          <div className="rounded-lg border border-stone-200 bg-stone-50 p-4 dark:border-stone-800 dark:bg-stone-950/60">
-            <div className="mb-1 text-xs font-semibold uppercase tracking-wider text-stone-500">
+          <div className="rounded-xl border border-border bg-surface-raised/40 p-4">
+            <div className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-text-muted">
               Posting Snippet (cue words highlighted)
             </div>
-            <p className="text-sm leading-relaxed text-stone-800 dark:text-stone-200">
+            <p className="text-sm leading-relaxed text-text">
               {renderHighlightedSnippet(currentItem.snippet)}
             </p>
           </div>
@@ -264,31 +290,31 @@ export function TriageAuditPage() {
           {/* Model Verdicts Comparison */}
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             {/* Gemini */}
-            <div className="rounded-lg border border-emerald-200 bg-emerald-50/40 p-4 dark:border-emerald-900/50 dark:bg-emerald-950/20">
+            <div className="rounded-xl border border-success/40 bg-success-soft/30 p-4">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
+                <span className="text-xs font-bold uppercase tracking-wider text-success">
                   Gemini (Teacher)
                 </span>
-                <span className="rounded bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-900 dark:bg-emerald-900 dark:text-emerald-100">
+                <span className="rounded-md bg-success-soft border border-success/40 px-2 py-0.5 text-xs font-semibold text-on-success-soft">
                   {currentItem.gemini_verdict}
                 </span>
               </div>
-              <div className="mt-2 text-xs italic text-stone-700 dark:text-stone-300">
+              <div className="mt-2 text-xs italic text-text">
                 &ldquo;{currentItem.gemini_quote || 'No quote provided'}&rdquo;
               </div>
             </div>
 
             {/* Local LLM */}
-            <div className="rounded-lg border border-blue-200 bg-blue-50/40 p-4 dark:border-blue-900/50 dark:bg-blue-950/20">
+            <div className="rounded-xl border border-info/40 bg-info-soft/30 p-4">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-blue-800 dark:text-blue-300">
+                <span className="text-xs font-bold uppercase tracking-wider text-info">
                   Local LLM (Student)
                 </span>
-                <span className="rounded bg-blue-100 px-2 py-0.5 text-xs font-semibold text-blue-900 dark:bg-blue-900 dark:text-blue-100">
+                <span className="rounded-md bg-info-soft border border-info/40 px-2 py-0.5 text-xs font-semibold text-on-info-soft">
                   {currentItem.local_verdict}
                 </span>
               </div>
-              <div className="mt-2 text-xs italic text-stone-700 dark:text-stone-300">
+              <div className="mt-2 text-xs italic text-text">
                 &ldquo;{currentItem.local_quote || 'No quote provided'}&rdquo;
               </div>
             </div>
@@ -296,7 +322,7 @@ export function TriageAuditPage() {
 
           {/* Deterministic Hint (Rule of Thumb) */}
           {currentItem.deterministic_hint && (
-            <div className="flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50/60 p-3 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/20 dark:text-amber-200">
+            <div className="flex items-start gap-2.5 rounded-xl border border-warning/40 bg-warning-soft p-3.5 text-xs text-on-warning-soft shadow-xs">
               <span className="text-base leading-none">💡</span>
               <div>
                 <strong className="font-semibold">Deterministic hint (never auto-applied):</strong>{' '}
@@ -309,7 +335,7 @@ export function TriageAuditPage() {
           <div>
             <label
               htmlFor="audit-note"
-              className="block text-xs font-semibold uppercase tracking-wider text-stone-500"
+              className="block text-xs font-semibold uppercase tracking-wider text-text-muted mb-1"
             >
               Optional Note / Rationale
             </label>
@@ -319,29 +345,29 @@ export function TriageAuditPage() {
               placeholder="e.g. Explicit 5+ years requirement in requirements list..."
               value={noteText}
               onChange={(e) => setNoteText(e.target.value)}
-              className="mt-1 w-full rounded-md border border-stone-300 bg-white px-3 py-1.5 text-sm text-stone-900 shadow-sm focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-100"
+              className="w-full rounded-md border border-border bg-surface px-3 py-1.5 text-sm text-text placeholder:text-text-muted shadow-xs focus-visible:ring-2 focus-visible:ring-focus-ring"
             />
           </div>
 
           {/* Buttons: 1-5 Verdicts */}
-          <div className="border-t border-stone-200 pt-4 dark:border-stone-800">
-            <div className="mb-2 text-xs font-semibold text-stone-600 dark:text-stone-400">
+          <div className="border-t border-border pt-4">
+            <div className="mb-2 text-xs font-semibold text-text-muted">
               Record Verdict (Press 1–5 or click button):
             </div>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
               <button
                 type="button"
                 onClick={() => handleVote('local_right')}
-                className={`flex flex-col items-center justify-center rounded-lg border p-2.5 text-center transition-all ${
+                className={`flex flex-col items-center justify-center rounded-xl border p-2.5 text-center transition-all cursor-pointer shadow-xs focus-visible:ring-2 focus-visible:ring-focus-ring ${
                   currentItem.my_verdict === 'local_right'
-                    ? 'border-blue-600 bg-blue-50 ring-2 ring-blue-500 dark:bg-blue-950/50'
-                    : 'border-stone-300 bg-white hover:bg-stone-50 dark:border-stone-700 dark:bg-stone-800 dark:hover:bg-stone-750'
+                    ? 'border-accent bg-accent-soft text-on-accent-soft font-bold'
+                    : 'border-border bg-surface hover:bg-surface-raised text-text'
                 }`}
               >
-                <span className="rounded bg-blue-100 px-1.5 py-0.5 text-xs font-bold text-blue-800 dark:bg-blue-900 dark:text-blue-200">
+                <span className="rounded bg-accent/20 px-1.5 py-0.5 text-xs font-bold font-mono text-accent">
                   [1]
                 </span>
-                <span className="mt-1 text-xs font-medium text-stone-800 dark:text-stone-200">
+                <span className="mt-1 text-xs font-medium">
                   Local Right
                 </span>
               </button>
@@ -349,16 +375,16 @@ export function TriageAuditPage() {
               <button
                 type="button"
                 onClick={() => handleVote('gemini_right')}
-                className={`flex flex-col items-center justify-center rounded-lg border p-2.5 text-center transition-all ${
+                className={`flex flex-col items-center justify-center rounded-xl border p-2.5 text-center transition-all cursor-pointer shadow-xs focus-visible:ring-2 focus-visible:ring-focus-ring ${
                   currentItem.my_verdict === 'gemini_right'
-                    ? 'border-emerald-600 bg-emerald-50 ring-2 ring-emerald-500 dark:bg-emerald-950/50'
-                    : 'border-stone-300 bg-white hover:bg-stone-50 dark:border-stone-700 dark:bg-stone-800 dark:hover:bg-stone-750'
+                    ? 'border-success bg-success-soft text-on-success-soft font-bold'
+                    : 'border-border bg-surface hover:bg-surface-raised text-text'
                 }`}
               >
-                <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-xs font-bold text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200">
+                <span className="rounded bg-success/20 px-1.5 py-0.5 text-xs font-bold font-mono text-success">
                   [2]
                 </span>
-                <span className="mt-1 text-xs font-medium text-stone-800 dark:text-stone-200">
+                <span className="mt-1 text-xs font-medium">
                   Gemini Right
                 </span>
               </button>
@@ -366,16 +392,16 @@ export function TriageAuditPage() {
               <button
                 type="button"
                 onClick={() => handleVote('both_wrong')}
-                className={`flex flex-col items-center justify-center rounded-lg border p-2.5 text-center transition-all ${
+                className={`flex flex-col items-center justify-center rounded-xl border p-2.5 text-center transition-all cursor-pointer shadow-xs focus-visible:ring-2 focus-visible:ring-focus-ring ${
                   currentItem.my_verdict === 'both_wrong'
-                    ? 'border-rose-600 bg-rose-50 ring-2 ring-rose-500 dark:bg-rose-950/50'
-                    : 'border-stone-300 bg-white hover:bg-stone-50 dark:border-stone-700 dark:bg-stone-800 dark:hover:bg-stone-750'
+                    ? 'border-danger bg-danger-soft text-on-danger-soft font-bold'
+                    : 'border-border bg-surface hover:bg-surface-raised text-text'
                 }`}
               >
-                <span className="rounded bg-rose-100 px-1.5 py-0.5 text-xs font-bold text-rose-800 dark:bg-rose-900 dark:text-rose-200">
+                <span className="rounded bg-danger-soft px-1.5 py-0.5 text-xs font-bold font-mono text-on-danger-soft">
                   [3]
                 </span>
-                <span className="mt-1 text-xs font-medium text-stone-800 dark:text-stone-200">
+                <span className="mt-1 text-xs font-medium">
                   Both Wrong
                 </span>
               </button>
@@ -383,16 +409,16 @@ export function TriageAuditPage() {
               <button
                 type="button"
                 onClick={() => handleVote('unsure')}
-                className={`flex flex-col items-center justify-center rounded-lg border p-2.5 text-center transition-all ${
+                className={`flex flex-col items-center justify-center rounded-xl border p-2.5 text-center transition-all cursor-pointer shadow-xs focus-visible:ring-2 focus-visible:ring-focus-ring ${
                   currentItem.my_verdict === 'unsure'
-                    ? 'border-amber-600 bg-amber-50 ring-2 ring-amber-500 dark:bg-amber-950/50'
-                    : 'border-stone-300 bg-white hover:bg-stone-50 dark:border-stone-700 dark:bg-stone-800 dark:hover:bg-stone-750'
+                    ? 'border-warning bg-warning-soft text-on-warning-soft font-bold'
+                    : 'border-border bg-surface hover:bg-surface-raised text-text'
                 }`}
               >
-                <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-bold text-amber-800 dark:bg-amber-900 dark:text-amber-200">
+                <span className="rounded bg-warning-soft px-1.5 py-0.5 text-xs font-bold font-mono text-on-warning-soft">
                   [4]
                 </span>
-                <span className="mt-1 text-xs font-medium text-stone-800 dark:text-stone-200">
+                <span className="mt-1 text-xs font-medium">
                   Unsure
                 </span>
               </button>
@@ -400,16 +426,16 @@ export function TriageAuditPage() {
               <button
                 type="button"
                 onClick={() => handleVote('both_right')}
-                className={`flex flex-col items-center justify-center rounded-lg border p-2.5 text-center transition-all ${
+                className={`flex flex-col items-center justify-center rounded-xl border p-2.5 text-center transition-all cursor-pointer shadow-xs focus-visible:ring-2 focus-visible:ring-focus-ring ${
                   currentItem.my_verdict === 'both_right'
-                    ? 'border-purple-600 bg-purple-50 ring-2 ring-purple-500 dark:bg-purple-950/50'
-                    : 'border-stone-300 bg-white hover:bg-stone-50 dark:border-stone-700 dark:bg-stone-800 dark:hover:bg-stone-750'
+                    ? 'border-info bg-info-soft text-on-info-soft font-bold'
+                    : 'border-border bg-surface hover:bg-surface-raised text-text'
                 }`}
               >
-                <span className="rounded bg-purple-100 px-1.5 py-0.5 text-xs font-bold text-purple-800 dark:bg-purple-900 dark:text-purple-200">
+                <span className="rounded bg-info/20 px-1.5 py-0.5 text-xs font-bold font-mono text-info">
                   [5]
                 </span>
-                <span className="mt-1 text-xs font-medium text-stone-800 dark:text-stone-200">
+                <span className="mt-1 text-xs font-medium">
                   Both Right
                 </span>
               </button>
@@ -417,20 +443,20 @@ export function TriageAuditPage() {
           </div>
 
           {/* Navigation Controls: Back/Undo, Skip, Prev, Next */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-200 pt-4 dark:border-stone-800">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4">
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={handlePrev}
                 disabled={activeIndex === 0}
-                className="rounded border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 disabled:opacity-40 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-300"
+                className="rounded-md border border-border bg-surface px-3 py-1.5 text-xs font-medium text-text disabled:opacity-40 hover:bg-surface-raised cursor-pointer shadow-xs transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring"
               >
                 ← Previous
               </button>
               <button
                 type="button"
                 onClick={handleUndo}
-                className="rounded border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300"
+                className="rounded-md border border-danger/40 bg-danger-soft px-3 py-1.5 text-xs font-semibold text-on-danger-soft hover:opacity-90 cursor-pointer shadow-xs transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring"
               >
                 Undo Verdict [U]
               </button>
@@ -440,7 +466,7 @@ export function TriageAuditPage() {
                 type="button"
                 onClick={handleNext}
                 disabled={activeIndex >= items.length - 1}
-                className="rounded border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 disabled:opacity-40 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-300"
+                className="rounded-md border border-border bg-surface px-3 py-1.5 text-xs font-medium text-text disabled:opacity-40 hover:bg-surface-raised cursor-pointer shadow-xs transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring"
               >
                 Skip / Next →
               </button>
@@ -448,44 +474,44 @@ export function TriageAuditPage() {
           </div>
         </div>
       ) : (
-        <div className="rounded-lg border border-stone-200 bg-white p-8 text-center dark:border-stone-800 dark:bg-stone-900">
-          <p className="text-stone-600 dark:text-stone-400">No audit items found in evaluation file.</p>
+        <div className="rounded-xl border border-border bg-surface p-8 text-center text-text-muted">
+          <p>No audit items found in evaluation file.</p>
         </div>
       )}
 
       {/* Acting Rules Section */}
-      <div className="rounded-xl border border-stone-200 bg-white p-6 shadow-sm dark:border-stone-800 dark:bg-stone-900">
-        <h3 className="text-sm font-bold uppercase tracking-wider text-stone-900 dark:text-stone-100">
+      <div className="rounded-xl border border-border bg-surface p-6 shadow-xs text-text">
+        <h3 className="text-xs font-bold uppercase tracking-wider text-text-muted">
           Acting Rules ({auditState.acting_rules.length})
         </h3>
-        <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
+        <p className="mt-1 text-xs text-text-muted">
           Calibrated acting rules derived from human audit verdicts. Updated immediately on every vote.
         </p>
 
         {auditState.acting_rules.length > 0 ? (
-          <div className="mt-4 overflow-x-auto">
+          <div className="mt-4 overflow-x-auto rounded-lg border border-border bg-surface">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-stone-200 bg-stone-50 text-stone-600 dark:border-stone-800 dark:bg-stone-800 dark:text-stone-300">
+              <thead className="border-b border-border bg-surface-raised text-text-muted">
                 <tr>
-                  <th className="px-3 py-2">Field</th>
-                  <th className="px-3 py-2">Condition</th>
-                  <th className="px-3 py-2">Target</th>
-                  <th className="px-3 py-2">Weight</th>
-                  <th className="px-3 py-2">Sample</th>
-                  <th className="px-3 py-2">Precision</th>
+                  <th className="px-3 py-2 font-semibold">Field</th>
+                  <th className="px-3 py-2 font-semibold">Condition</th>
+                  <th className="px-3 py-2 font-semibold">Target</th>
+                  <th className="px-3 py-2 font-semibold">Weight</th>
+                  <th className="px-3 py-2 font-semibold">Sample</th>
+                  <th className="px-3 py-2 font-semibold">Precision</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-stone-100 dark:divide-stone-800 text-stone-800 dark:text-stone-200">
+              <tbody className="divide-y divide-border-subtle text-text">
                 {auditState.acting_rules.map((rule, idx) => (
-                  <tr key={idx} className="hover:bg-stone-50 dark:hover:bg-stone-850">
+                  <tr key={idx} className="hover:bg-surface-raised/40 transition-colors">
                     <td className="px-3 py-2 font-mono font-semibold">{rule.field}</td>
                     <td className="px-3 py-2 font-mono">
                       {rule.operator} {rule.threshold}
                     </td>
                     <td className="px-3 py-2 font-mono">{rule.target_class}</td>
-                    <td className="px-3 py-2">{rule.weight}</td>
-                    <td className="px-3 py-2">{rule.sample_size ?? '—'}</td>
-                    <td className="px-3 py-2">
+                    <td className="px-3 py-2 font-mono">{rule.weight}</td>
+                    <td className="px-3 py-2 font-mono">{rule.sample_size ?? '—'}</td>
+                    <td className="px-3 py-2 font-semibold font-mono">
                       {rule.precision != null ? `${(rule.precision * 100).toFixed(0)}%` : '—'}
                     </td>
                   </tr>
@@ -494,11 +520,18 @@ export function TriageAuditPage() {
             </table>
           </div>
         ) : (
-          <div className="mt-3 text-xs text-stone-500">
+          <div className="mt-3 text-xs text-text-muted">
             No acting rules active yet. Vote on conflicting audit items to generate calibrating rules.
           </div>
         )}
       </div>
+
+      <HelpDialog
+        open={helpOpen}
+        onClose={() => setHelpOpen(false)}
+        title="Triage Audit Shortcuts"
+        shortcuts={AUDIT_SHORTCUTS}
+      />
     </div>
   )
 }

@@ -1,15 +1,15 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useMarkOpened, useMarkSeen, useTailorJob, useToday } from '../api/hooks'
 import type { TodayJob } from '../api/types'
 import { DecisionControls } from '../components/DecisionDialogs'
 import { useToast } from '../components/Toast'
-import { CautionDot, Chip, EmptyState, ErrorState, LocationBadge, ScoreBadge, SeniorityBadge, Spinner } from '../components/ui'
+import { CautionDot, Chip, EmptyState, ErrorState, HelpDialog, LocationBadge, ScoreBadge, SeniorityBadge, Spinner } from '../components/ui'
 import { formatDate, sourceLabel, timeAgo } from '../lib/format'
 import { isSafeHttpUrl } from '../components/JobDetailPanel'
 
 const buttonClass =
-  'rounded-md border border-stone-300 px-2 py-1 text-xs font-medium hover:bg-stone-100 disabled:opacity-50 dark:border-stone-600 dark:hover:bg-stone-800'
+  'rounded-md border border-border bg-surface px-2.5 py-1 text-xs font-medium text-text hover:bg-surface-raised disabled:opacity-50 cursor-pointer transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring'
 
 interface RowProps {
   job: TodayJob
@@ -24,18 +24,18 @@ function TodayRow({ job, note, showFirstSeen = false }: RowProps) {
   const { notify } = useToast()
 
   return (
-    <li className="rounded-lg border border-stone-200 bg-white px-3 py-2.5 dark:border-stone-800 dark:bg-stone-900" data-job-id={job.id}>
+    <li className="rounded-xl border border-border bg-surface p-3 text-text shadow-xs" data-job-id={job.id}>
       <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
         <div className="min-w-0 flex-1">
-          <Link to={`/jobs?job=${job.id}`} className="block truncate font-medium hover:underline" title={job.title}>
+          <Link to={`/jobs?job=${job.id}`} className="block truncate font-semibold text-text hover:underline" title={job.title}>
             {job.title}
             <span className="ml-1.5 inline-block align-middle">
               <CautionDot show={job.has_caution_signal} />
             </span>
           </Link>
-          <p className="truncate text-xs text-stone-500">
+          <p className="truncate text-xs text-text-muted">
             {job.company_name || 'Unknown company'}
-            {job.location ? ` · ${job.location}` : ''}
+            {job.location ? <span className="opacity-80"> · {job.location}</span> : ''}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1">
@@ -51,20 +51,20 @@ function TodayRow({ job, note, showFirstSeen = false }: RowProps) {
           {job.opened_at ? <Chip tone="brand">opened {timeAgo(job.opened_at)}</Chip> : null}
         </div>
       </div>
-      {note ? <p className="mt-1 text-xs text-stone-600 dark:text-stone-300">{note}</p> : null}
-      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+      {note ? <p className="mt-1 text-xs text-text-muted">{note}</p> : null}
+      <div className="mt-2.5 flex flex-wrap items-center gap-1.5 pt-2 border-t border-border-subtle">
         {isSafeHttpUrl(job.apply_url) ? (
           <a
             href={job.apply_url}
             target="_blank"
             rel="noopener noreferrer"
             onClick={() => opened.mutate(job.id)}
-            className="rounded-md bg-brand-700 px-2 py-1 text-xs font-medium text-white hover:bg-brand-800"
+            className="rounded-md bg-accent px-2.5 py-1 text-xs font-semibold text-on-accent hover:opacity-90 shadow-xs cursor-pointer transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring"
           >
             Open apply page ↗
           </a>
         ) : (
-          <span className="text-xs text-stone-400">No apply link</span>
+          <span className="text-xs text-text-muted opacity-80">No apply link</span>
         )}
         <button
           type="button"
@@ -108,20 +108,50 @@ function Section({
   return (
     <section aria-label={title} className="space-y-2">
       <div className="flex items-baseline gap-2">
-        <h2 className="text-sm font-semibold uppercase tracking-wide text-stone-500">{title}</h2>
-        <span className="text-xs text-stone-400">{count}</span>
-        {hint ? <span className="text-xs text-stone-400">· {hint}</span> : null}
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-text-muted">{title}</h2>
+        <span className="text-xs font-mono font-medium text-text-muted">({count})</span>
+        {hint ? <span className="text-xs text-text-muted opacity-80">· {hint}</span> : null}
       </div>
-      {count === 0 ? <p className="rounded-lg border border-dashed border-stone-300 px-3 py-3 text-sm text-stone-500 dark:border-stone-700">Nothing here.</p> : <ul className="space-y-2">{children}</ul>}
+      {count === 0 ? (
+        <p className="rounded-xl border border-dashed border-border bg-surface-raised/30 px-4 py-4 text-xs text-text-muted text-center">
+          Nothing here right now.
+        </p>
+      ) : (
+        <ul className="space-y-2.5">{children}</ul>
+      )}
     </section>
   )
 }
+
+const TODAY_SHORTCUTS = [
+  { key: 'j / k', description: 'Move selection up / down' },
+  { key: 's', description: 'Save current job' },
+  { key: 'a', description: 'Open Applied dialog' },
+  { key: 'x', description: 'Open Not applying dialog' },
+  { key: '?', description: 'Show keyboard shortcuts' },
+]
 
 export function TodayPage() {
   const today = useToday()
   const seen = useMarkSeen()
   const [hideCaution, setHideCaution] = useState(false)
   const [showIneligible, setShowIneligible] = useState(false) // likely-ineligible jobs are hidden unless asked for
+  const [showHelp, setShowHelp] = useState(false)
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null
+      const tag = target?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return
+      if (event.key === '?') {
+        event.preventDefault()
+        setShowHelp((prev) => !prev)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
   const raw = today.data
   const keep = (jobs: TodayJob[]) =>
     jobs.filter((job) => (!hideCaution || !job.has_caution_signal) && (showIneligible || !job.likely_ineligible))
@@ -137,26 +167,42 @@ export function TodayPage() {
     : undefined
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h1 className="text-xl font-semibold tracking-tight">Today</h1>
+    <div className="space-y-6 text-text">
+      <div className="flex flex-wrap items-baseline justify-between gap-3 border-b border-border pb-4">
+        <div>
+          <div className="flex items-center gap-2">
+            <h1 className="text-xl font-bold tracking-tight text-text">Today</h1>
+            <button
+              type="button"
+              onClick={() => setShowHelp(true)}
+              className="rounded-full border border-border bg-surface px-2 py-0.5 text-xs font-semibold text-text-muted hover:bg-surface-raised hover:text-text cursor-pointer transition-colors shadow-xs"
+              title="Keyboard shortcuts (?)"
+              aria-label="Keyboard shortcuts"
+            >
+              ?
+            </button>
+          </div>
+          <p className="mt-1 text-xs text-text-muted">
+            Your morning overview of new matching postings, follow-up deadlines, and pipeline activity.
+          </p>
+        </div>
         {data ? (
-          <p className="flex flex-wrap items-center gap-x-3 text-xs text-stone-500">
-            <label className="inline-flex items-center gap-1.5">
-              <input type="checkbox" checked={!showIneligible} onChange={(event) => setShowIneligible(!event.target.checked)} />
-              Hide likely-ineligible jobs
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-text-muted">
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input type="checkbox" className="accent-accent" checked={!showIneligible} onChange={(event) => setShowIneligible(!event.target.checked)} />
+              <span>Hide likely-ineligible jobs</span>
             </label>
-            <label className="inline-flex items-center gap-1.5">
-              <input type="checkbox" checked={hideCaution} onChange={(event) => setHideCaution(event.target.checked)} />
-              Hide jobs with a posting caution
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input type="checkbox" className="accent-accent" checked={hideCaution} onChange={(event) => setHideCaution(event.target.checked)} />
+              <span>Hide jobs with a posting caution</span>
             </label>
             <span>
-            Since your last visit ({timeAgo(data.since)}) ·{' '}
-            <button type="button" className="underline" onClick={() => seen.mutate()}>
-              Mark everything seen
-            </button>
+              Since last visit ({timeAgo(data.since)}) ·{' '}
+              <button type="button" className="font-semibold text-accent underline hover:opacity-85 cursor-pointer" onClick={() => seen.mutate()}>
+                Mark everything seen
+              </button>
             </span>
-          </p>
+          </div>
         ) : null}
       </div>
 
@@ -166,9 +212,9 @@ export function TodayPage() {
       {data ? (
         <>
           {data.week ? (
-            <p aria-label="This week" className="rounded-lg border border-stone-200 bg-white px-3 py-2 text-sm dark:border-stone-800 dark:bg-stone-900">
-              <strong>This week:</strong> {data.week.applied} applied, {data.week.saved} saved, {data.week.not_applying} not applying, follow-ups due {data.week.follow_ups_due}
-            </p>
+            <div aria-label="This week" className="rounded-xl border border-border bg-surface p-3.5 text-sm text-text shadow-xs">
+              <strong className="text-text">This week:</strong> <span className="font-mono">{data.week.applied}</span> applied, <span className="font-mono">{data.week.saved}</span> saved, <span className="font-mono">{data.week.not_applying}</span> not applying, follow-ups due <span className="font-mono font-semibold text-warning">{data.week.follow_ups_due}</span>
+            </div>
           ) : null}
           <section aria-label="Counts per source" className="flex flex-wrap gap-2">
             {data.sources.length === 0 ? (
@@ -177,11 +223,11 @@ export function TodayPage() {
               data.sources.map((source) => (
                 <span
                   key={source.source}
-                  className="rounded-lg border border-stone-200 bg-white px-3 py-1.5 text-xs dark:border-stone-800 dark:bg-stone-900"
+                  className="rounded-lg border border-border bg-surface px-3 py-1.5 text-xs text-text shadow-xs"
                   title={`${source.open_total.toLocaleString()} open in total`}
                 >
-                  <strong>{sourceLabel(source.source)}</strong>{' '}
-                  <span className="tabular-nums">
+                  <strong className="font-semibold">{sourceLabel(source.source)}</strong>{' '}
+                  <span className="tabular-nums font-mono text-text-muted">
                     {source.new_today} new today · {source.relevant_today} relevant
                   </span>
                 </span>
@@ -252,6 +298,13 @@ export function TodayPage() {
           </div>
         </>
       ) : null}
+
+      <HelpDialog
+        open={showHelp}
+        onClose={() => setShowHelp(false)}
+        title="Today page keyboard shortcuts"
+        shortcuts={TODAY_SHORTCUTS}
+      />
     </div>
   )
 }

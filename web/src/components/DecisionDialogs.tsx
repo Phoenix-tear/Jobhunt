@@ -35,11 +35,11 @@ export function reasonLabel(reason: string | null | undefined): string {
   return NOT_APPLYING_LABELS[normalized] ?? reason
 }
 
-const dialogClass = 'fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4'
-const panelClass = 'max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-xl border border-stone-200 bg-white p-5 shadow-2xl dark:border-stone-700 dark:bg-stone-900'
-const fieldClass = 'mt-1 block w-full rounded border border-stone-300 bg-white px-2 py-1.5 text-sm dark:border-stone-600 dark:bg-stone-800'
-const primaryButton = 'rounded-md bg-brand-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-800 disabled:opacity-60'
-const plainButton = 'rounded-md border border-stone-300 px-3 py-1.5 text-sm font-medium hover:bg-stone-100 dark:border-stone-600 dark:hover:bg-stone-800'
+const dialogClass = 'fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs'
+const panelClass = 'max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-xl border border-border bg-surface p-5 shadow-2xl text-text animate-sheet-in'
+const fieldClass = 'mt-1 block w-full rounded border border-border bg-surface px-2.5 py-1.5 text-sm text-text focus:ring-2 focus:ring-focus-ring focus:outline-none'
+const primaryButton = 'rounded-md bg-accent px-3 py-1.5 text-sm font-semibold text-on-accent hover:opacity-90 disabled:opacity-50 cursor-pointer transition-colors shadow-xs focus-visible:ring-2 focus-visible:ring-focus-ring'
+const plainButton = 'rounded-md border border-border bg-surface px-3 py-1.5 text-sm font-medium text-text hover:bg-surface-raised cursor-pointer transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring'
 
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   useEffect(() => {
@@ -55,8 +55,20 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
   return (
     <div className={dialogClass} onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <div role="dialog" aria-modal="true" aria-label={title} className={panelClass}>
-        <h2 className="text-lg font-semibold">{title}</h2>
-        {children}
+        <div className="flex items-center justify-between pb-2 border-b border-border">
+          <h2 className="text-lg font-bold text-text">{title}</h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close dialog"
+            className="rounded p-1 text-text-muted hover:bg-surface-raised hover:text-text cursor-pointer transition-colors"
+          >
+            ✕
+          </button>
+        </div>
+        <div className="mt-3">
+          {children}
+        </div>
       </div>
     </div>
   )
@@ -89,12 +101,12 @@ function AppliedDialog({ job, onClose, onConfirm, busy }: {
   const chosen = resume ?? (defaultResume !== undefined ? String(defaultResume) : '')
   return (
     <Modal title={`Applied: ${job.title}`} onClose={onClose}>
-      <p className="mt-1 text-xs text-stone-500">{job.company_name}. This moves the tracker entry to Applied, sets a follow-up in 7 days and marks the chosen resume as sent.</p>
-      <label className="mt-3 block text-sm">
+      <p className="mt-1 text-xs text-text-muted">{job.company_name}. This moves the tracker entry to Applied, sets a follow-up in 7 days and marks the chosen resume as sent.</p>
+      <label className="mt-3 block text-sm font-medium text-text">
         Date applied
         <input type="date" className={fieldClass} value={date} max={todayInputValue()} onChange={(event) => setDate(event.target.value)} />
       </label>
-      <label className="mt-3 block text-sm">
+      <label className="mt-3 block text-sm font-medium text-text">
         How
         <select className={fieldClass} value={how} onChange={(event) => setHow(event.target.value as ApplyHow)}>
           {APPLY_HOW.map((option) => (
@@ -104,7 +116,7 @@ function AppliedDialog({ job, onClose, onConfirm, busy }: {
           ))}
         </select>
       </label>
-      <label className="mt-3 block text-sm">
+      <label className="mt-3 block text-sm font-medium text-text">
         Resume version
         <select className={fieldClass} value={chosen} onChange={(event) => setResume(event.target.value)}>
           <option value="">None / other</option>
@@ -115,11 +127,11 @@ function AppliedDialog({ job, onClose, onConfirm, busy }: {
           ))}
         </select>
       </label>
-      <label className="mt-3 block text-sm">
+      <label className="mt-3 block text-sm font-medium text-text">
         Note (optional)
         <textarea className={fieldClass} rows={2} maxLength={1000} value={note} onChange={(event) => setNote(event.target.value)} />
       </label>
-      <div className="mt-4 flex justify-end gap-2">
+      <div className="mt-5 flex justify-end gap-2 border-t border-border pt-3">
         <button type="button" className={plainButton} onClick={onClose}>
           Cancel
         </button>
@@ -166,24 +178,24 @@ function RememberForCompany({ job, onChange }: { job: DecidableJob; onChange: (r
     )
   }
   return (
-    <div className="mt-2 rounded-md border border-stone-200 px-3 py-2 text-sm dark:border-stone-700">
-      <label className="flex items-start gap-2">
-        <input type="checkbox" className="mt-1" checked={checked} onChange={(event) => toggle(event.target.checked)} />
-        <span>Remember for this company</span>
+    <div className="mt-2 rounded-md border border-border bg-surface-raised/40 px-3 py-2 text-sm">
+      <label className="flex items-start gap-2 cursor-pointer">
+        <input type="checkbox" className="mt-1 accent-accent" checked={checked} onChange={(event) => toggle(event.target.checked)} />
+        <span className="font-medium text-text">Remember for this company</span>
       </label>
-      {checked && preview.isPending ? <p className="mt-1 text-xs text-stone-500">Looking for the level word in the title…</p> : null}
-      {problem ? <p className="mt-1 text-xs text-amber-800 dark:text-amber-300">Nothing to remember: {problem}.</p> : null}
+      {checked && preview.isPending ? <p className="mt-1 text-xs text-text-muted">Looking for the level word in the title…</p> : null}
+      {problem ? <p className="mt-1 text-xs text-warning font-medium">Nothing to remember: {problem}.</p> : null}
       {shown ? (
-        <div className="mt-1.5 text-xs">
+        <div className="mt-1.5 text-xs text-text">
           {shown.already_denied ? (
-            <p>“{shown.pattern}” is already denied for {shown.company}; nothing will be written.</p>
+            <p className="text-text-muted">“{shown.pattern}” is already denied for {shown.company}; nothing will be written.</p>
           ) : (
             <>
-              <p>
-                Confirming below appends exactly this to <code>{shown.path}</code> (it takes effect at the next relevance run; you can remove it
+              <p className="text-text-muted">
+                Confirming below appends exactly this to <code className="font-mono bg-surface-raised px-1 py-0.5 rounded border border-border">{shown.path}</code> (it takes effect at the next relevance run; you can remove it
                 from Health → Company rules):
               </p>
-              <pre data-testid="rule-preview" className="mt-1 overflow-x-auto rounded bg-stone-100 p-2 text-[11px] dark:bg-stone-800">{shown.text.trim()}</pre>
+              <pre data-testid="rule-preview" className="mt-1 overflow-x-auto rounded bg-surface-raised border border-border p-2 font-mono text-[11px] text-text">{shown.text.trim()}</pre>
             </>
           )}
         </div>
@@ -206,29 +218,29 @@ function NotApplyingDialog({ jobs, onClose, onConfirm, busy }: {
   const title = jobs.length === 1 ? `Not applying: ${jobs[0]?.title ?? ''}` : `Not applying to ${jobs.length} jobs`
   return (
     <Modal title={title} onClose={onClose}>
-      <p className="mt-1 text-xs text-stone-500">
+      <p className="mt-1 text-xs text-text-muted">
         Pick one reason. The job leaves your lists but stays searchable under “Not applying”. Role-fit reasons (wrong role,
         too senior, wrong domain) also teach the ranker; the other reasons do not.
       </p>
-      {jobs.length === 1 && jobs[0]?.likely_ineligible ? <p className="mt-2 text-xs text-amber-800 dark:text-amber-300">{jobs[0].likely_ineligible}</p> : null}
+      {jobs.length === 1 && jobs[0]?.likely_ineligible ? <p className="mt-2 text-xs font-semibold text-warning">{jobs[0].likely_ineligible}</p> : null}
       <fieldset className="mt-3 space-y-1.5">
         <legend className="sr-only">Reason</legend>
         {NOT_APPLYING_REASONS.map((option) => (
-          <label key={option} className="flex items-start gap-2 text-sm">
-            <input type="radio" name="not-applying-reason" value={option} checked={reason === option} onChange={() => setReason(option)} className="mt-1" />
+          <label key={option} className="flex items-start gap-2 text-sm text-text cursor-pointer hover:opacity-85">
+            <input type="radio" name="not-applying-reason" value={option} checked={reason === option} onChange={() => setReason(option)} className="mt-1 accent-accent" />
             <span>{NOT_APPLYING_LABELS[option]}</span>
           </label>
         ))}
       </fieldset>
       {reason === 'ineligible_level' && jobs.length === 1 && jobs[0] ? <RememberForCompany key={jobs[0].id} job={jobs[0]} onChange={setRemember} /> : null}
       {reason === 'closed_or_unavailable' ? (
-        <p className="mt-2 text-xs text-stone-500">The job is also closed locally, so it stops being scored. Undo reopens it. Each report feeds the per-source report on Health.</p>
+        <p className="mt-2 text-xs text-text-muted">The job is also closed locally, so it stops being scored. Undo reopens it. Each report feeds the per-source report on Health.</p>
       ) : null}
-      <label className="mt-3 block text-sm">
+      <label className="mt-3 block text-sm font-medium text-text">
         Note (optional)
         <textarea className={fieldClass} rows={2} maxLength={1000} value={note} onChange={(event) => setNote(event.target.value)} />
       </label>
-      <div className="mt-4 flex justify-end gap-2">
+      <div className="mt-5 flex justify-end gap-2 border-t border-border pt-3">
         <button type="button" className={plainButton} onClick={onClose}>
           Cancel
         </button>
@@ -344,7 +356,7 @@ export function DecisionProvider({ children }: { children: ReactNode }) {
 export function DecisionControls({ job, compact = false }: { job: DecidableJob; compact?: boolean }) {
   const actions = useDecisionActions()
   const size = compact ? 'px-2 py-0.5 text-xs' : 'px-3 py-1.5 text-sm'
-  const button = `rounded-md border border-stone-300 font-medium hover:bg-stone-100 dark:border-stone-600 dark:hover:bg-stone-800 ${size}`
+  const button = `rounded-md border border-border bg-surface text-text font-medium hover:bg-surface-raised cursor-pointer transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring ${size}`
   const decision = job.decision
   return (
     <span className="inline-flex flex-wrap items-center gap-1.5" data-testid="decision-controls">

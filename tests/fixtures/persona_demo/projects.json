@@ -1,0 +1,81 @@
+[
+  {
+    "slug": "distributed-lru-cache",
+    "title": "Distributed LRU Cache",
+    "role": "Lead Systems Developer",
+    "start": "2024-01",
+    "end": "2024-05",
+    "links": ["https://github.com/alexchen/dist-cache"],
+    "stack": ["Go", "Raft", "gRPC", "Protobuf", "Docker"],
+    "one_liner": "In-memory distributed LRU cache with Raft consensus and gRPC replication.",
+    "detail_text": "Engineered a distributed in-memory LRU cache in Go to prevent cascading database overloads during traffic spikes. Implemented the Raft consensus algorithm from scratch for leader election and state machine replication across a 5-node cluster. Built custom gRPC streaming endpoints with Protobuf serialization, achieving 50,000 ops/sec throughput under synthetic benchmark loads with sub-2ms p99 latency. Designed concurrent read-write locks with striped mutexes to reduce thread contention by 35% during heavy cache invalidation cycles. Containerized the multi-node test harness using Docker Compose and simulated network partitions to verify automated failover and zero data corruption.",
+    "priority": 3,
+    "flagship": true
+  },
+  {
+    "slug": "finvoice-ai-assistant",
+    "title": "FinVoice AI Financial Assistant",
+    "role": "Backend & AI Engineer",
+    "start": "2024-06",
+    "end": "2024-10",
+    "links": ["https://github.com/alexchen/finvoice-agent"],
+    "stack": ["Python", "FastAPI", "LangChain", "PostgreSQL", "pgvector"],
+    "one_liner": "Voice-enabled financial assistant using RAG and tool-calling over public quarterly reports.",
+    "detail_text": "Built an automated financial assistant in Python and FastAPI that enables natural language querying over SEC 10-K filings. Integrated LangChain with pgvector and PostgreSQL to perform semantic hybrid search across 12,000 embedded filing passages with 300ms vector search latency. Developed custom tool-calling agents with strict output schemas, improving query answer accuracy from 68% to 88% on standardized financial benchmarks. Implemented automated PII redaction and deterministic security guardrails to filter prompt injection attempts prior to model invocation.",
+    "priority": 3,
+    "flagship": true
+  },
+  {
+    "slug": "ebpf-packet-filter",
+    "title": "High-Throughput eBPF Packet Filter",
+    "role": "Systems Programmer",
+    "start": "2023-09",
+    "end": "2023-12",
+    "links": ["https://github.com/alexchen/ebpf-filter"],
+    "stack": ["Rust", "eBPF", "Linux", "C", "BCC"],
+    "one_liner": "Kernel-space network telemetry monitor and volumetric attack mitigation engine.",
+    "detail_text": "Developed a kernel-level packet inspection engine in Rust and eBPF using XDP driver hooks. Filtered up to 10M packets/sec at line rate by inspecting IP headers in kernel space before kernel sk_buff allocation. Reduced host CPU utilization during simulated volumetric SYN floods by 45% compared to user-space iptables rules. Exported real-time flow telemetry and dropped attack signatures to a user-space daemon via lockless ring buffers.",
+    "priority": 2,
+    "flagship": false
+  },
+  {
+    "slug": "task-orchestrator",
+    "title": "Multi-Tenant Task Orchestrator",
+    "role": "Full Stack Engineer",
+    "start": "2023-02",
+    "end": "2023-06",
+    "links": ["https://github.com/alexchen/task-orchestrator"],
+    "stack": ["TypeScript", "Node.js", "Redis", "Docker", "PostgreSQL"],
+    "one_liner": "Asynchronous task queue with tenant fair-sharing, automated retries, and dead-letter handling.",
+    "detail_text": "Designed and shipped a distributed job orchestration engine in TypeScript and Node.js serving multiple internal microservices. Handled over 500,000 daily background jobs using Redis streams and priority queues with zero message loss. Implemented weighted round-robin fair-share scheduling to prevent noisy tenants from starving shared compute workers. Maintained 99.9% uptime over four months with automated exponential backoff retries and structured dead-letter alerts.",
+    "priority": 2,
+    "flagship": false
+  },
+  {
+    "slug": "ts-metrics-engine",
+    "title": "Time-Series Metrics Engine",
+    "role": "Backend Infrastructure Developer",
+    "start": "2023-07",
+    "end": "2023-11",
+    "links": ["https://github.com/alexchen/ts-metrics"],
+    "stack": ["Go", "TimescaleDB", "Grafana", "Prometheus"],
+    "one_liner": "High-volume time-series ingestion pipeline with delta-of-delta downsampling.",
+    "detail_text": "Architected a streaming telemetry ingestion pipeline in Go capable of absorbing 120,000 data points/sec. Integrated TimescaleDB hypertables with automated multi-tier downsampling, compressing historical storage requirements by 40%. Built custom Prometheus exporters and dynamic Grafana dashboards to monitor cluster memory pressure, disk I/O, and replication lag.",
+    "priority": 1,
+    "flagship": false
+  },
+  {
+    "slug": "collab-canvas",
+    "title": "Real-Time Collaborative Canvas",
+    "role": "Frontend & Web Developer",
+    "start": "2022-10",
+    "end": "2023-01",
+    "links": ["https://github.com/alexchen/collab-canvas"],
+    "stack": ["React", "TypeScript", "WebSockets", "CRDT", "Canvas API"],
+    "one_liner": "Browser-based collaborative whiteboard with conflict-free vector drawing synchronization.",
+    "detail_text": "Implemented an interactive digital canvas in React and TypeScript using HTML5 Canvas API and WebSockets. Integrated conflict-free replicated data types (CRDTs) to synchronize concurrent drawing paths across 50 active room participants with sub-30ms network latency. Optimized render cycles with dirty-rectangle redraws, maintaining steady 60 FPS performance on complex vector drawings.",
+    "priority": 1,
+    "flagship": false
+  }
+]
+

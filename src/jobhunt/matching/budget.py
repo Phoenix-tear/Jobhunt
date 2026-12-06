@@ -112,6 +112,9 @@ class UsageLedger:
             (to_iso(now), now.date().isoformat(), model, purpose, calls, items, input_tokens, output_tokens,
              cost, note),
         )
+        if not model.startswith("ollama:") and calls > 0:
+            from jobhunt.matching.gemini_status import record_gemini_outcome
+            record_gemini_outcome(self._connection, ok=True, now=now)
         return cost
 
     def summary(self) -> UsageSummary:

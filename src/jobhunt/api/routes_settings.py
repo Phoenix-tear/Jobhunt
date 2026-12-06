@@ -20,6 +20,7 @@ import logging
 import os
 import re
 import shutil
+import sqlite3
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -27,16 +28,20 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, Response, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from jobhunt.api.database import ConfigDep, ReadDb, WriteDb
 from jobhunt.matching.budget import UsageLedger
-from jobhunt.matching.gemini import GeminiClient, GeminiSettings
+from jobhunt.matching.budget import BudgetGuard, estimate_cost, estimate_tokens
+from jobhunt.matching.gemini import GeminiClient, GeminiError, GeminiSettings, ModelInfo, explain_gemini_error
 from jobhunt.settings.demo import DemoGeminiStub
 from jobhunt.settings.secrets import (
+    InvalidKeyError,
+    gemini_key_status,
     get_gemini_key,
     get_secret_info,
     get_secrets_dir,
+    remove_gemini_key_from_env_file,
     secure_permissions,
     set_gemini_key,
 )
@@ -77,8 +82,7 @@ class BudgetPresets:
 def get_settings(request: Request, config: ConfigDep) -> dict[str, Any]:
     """Return all merged settings and secret status (secrets are never returned)."""
     stored_file = read_settings_file(config.project_root, data_dir=config.data_dir)
-    gemini_key = get_gemini_key(config.project_root)
-    key_info = get_secret_info(gemini_key)
+    key_info = gemini_key_status(config.project_root)
 
     gmail_token_file = get_secrets_dir(config.project_root) / "token.json"
     gmail_present = gmail_token_file.is_file() and gmail_token_file.stat().st_size > 0
@@ -128,90 +132,180 @@ def update_settings(body: SettingsUpdateRequest, config: ConfigDep) -> dict[str,
     return {"status": "ok", "settings": updated}
 
 
+@router.get("/secrets-status")
+def get_secrets_status(config: ConfigDep) -> dict[str, Any]:
+    """Masked key status read from disk on every call (never cached): source label, last 4, shadowed keys."""
+    gmail_token_file = get_secrets_dir(config.project_root) / "token.json"
+    return {
+        "gemini_key": gemini_key_status(config.project_root),
+        "gmail_token": {"present": gmail_token_file.is_file() and gmail_token_file.stat().st_size > 0},
+    }
+
+
 @router.post("/gemini-key")
 def save_gemini_key(body: GeminiKeyRequest, config: ConfigDep) -> dict[str, Any]:
-    """Save Gemini API key to .secrets/gemini_api_key (never in DB, logs, or settings.yaml)."""
-    set_gemini_key(body.key, config.project_root)
-    return get_secret_info(body.key)
+    """Save Gemini API key to .secrets/gemini_api_key (never in DB, logs, or settings.yaml).
+
+    The response is the status AFTER the write, read back from disk, so the UI shows what is really stored."""
+    try:
+        set_gemini_key(body.key, config.project_root)
+    except InvalidKeyError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    return gemini_key_status(config.project_root)
+
+
+class RemoveEnvKeyRequest(BaseModel):
+    confirm: bool = False
+
+
+@router.post("/gemini-key/remove-from-env")
+def remove_old_key_from_env(body: RemoveEnvKeyRequest, config: ConfigDep) -> dict[str, Any]:
+    """Remove the GEMINI_API_KEY line from `.env` (a `.env.bak` copy is made first). Only after an explicit confirm."""
+    if not body.confirm:
+        raise HTTPException(status_code=400, detail="Confirmation is required to change .env.")
+    result = remove_gemini_key_from_env_file(config.project_root)
+    return {**result, "status": gemini_key_status(config.project_root)}
+
+
+def _task_models(config: Any) -> list[tuple[str, str]]:
+    return [("score", config.models.score), ("classify", config.models.classify),
+            ("tailoring", config.tailoring.model), ("writing", config.writing.model)]
+
+
+def _list_infos(request: Request, config: Any, key: str) -> list[ModelInfo]:
+    """`models.list` for the key (free). Demo mode answers from the stub."""
+    if getattr(request.app.state, "demo_mode", False):
+        stub = DemoGeminiStub()
+        return [ModelInfo(name, ("generateContent",)) for name in stub.list_models()]
+    transport = getattr(request.app.state, "test_gemini_transport", None)
+    with GeminiClient(key, config.gemini, transport=transport) as client:
+        return client.list_model_infos()
+
+
+def _check_task_models(config: Any, infos: list[ModelInfo]) -> list[dict[str, Any]]:
+    by_name = {info.name: info for info in infos}
+    lines: list[dict[str, Any]] = []
+    for task, name in _task_models(config):
+        info = by_name.get(name)
+        if info is None:
+            lines.append({"task": task, "model": name, "ok": False,
+                          "message": f"'{name}' is not in your key's model list. Pick another model for {task}."})
+        elif not info.can_generate:
+            lines.append({"task": task, "model": name, "ok": False,
+                          "message": f"'{name}' exists but cannot write text (no generateContent)."})
+        else:
+            lines.append({"task": task, "model": name, "ok": True, "message": f"'{name}' is available."})
+    return lines
 
 
 @router.post("/test-gemini-key")
 def test_gemini_key(request: Request, config: ConfigDep, body: GeminiKeyRequest | None = None) -> dict[str, Any]:
-    """Test a Gemini API key with a model list check and structured ping."""
-    key = body.key.strip() if body and body.key else get_gemini_key(config.project_root)
+    """Free key test: `models.list` (metadata only, no tokens) plus a per-task model check.
+
+    No generation call is made here; use `/gemini-ping` for the optional one-call test."""
+    typed = body.key.strip() if body and body.key else ""
+    key = typed or get_gemini_key(config.project_root)
+    status = gemini_key_status(config.project_root)
+
+    def failure(code: str, message: str) -> dict[str, Any]:
+        return {"success": False, "ok": False, "code": code, "error": message, "message": message, "models": [],
+                "task_models": [], "key_status": status}
+
     if not key:
-        return {"success": False, "error": "No API key provided or stored"}
-
-    if getattr(request.app.state, "demo_mode", False):
-        stub = DemoGeminiStub()
-        return {"success": True, "models": stub.list_models(), "message": "Demo mode simulated successful key test."}
-
+        return failure("no_key", "No Gemini key is saved yet.")
     try:
-        transport = getattr(request.app.state, "test_gemini_transport", None)
-        client = GeminiClient(key, config.gemini, transport=transport)
-        models = client.list_models()
-        # Verify cheap test generation
-        try:
-            client.generate_json(
-                "gemini-3.8-flash",
-                system_instruction="ping",
-                user_text="ping",
+        infos = _list_infos(request, config, key)
+    except GeminiError as error:
+        code, message = explain_gemini_error(error)
+        logger.warning("Gemini key test failed (%s)", code)
+        return failure(code, message)
+    except Exception:  # noqa: BLE001 - never show a Python exception text to the user
+        logger.exception("Gemini key test crashed")
+        return failure("unknown", "The key test failed for an unexpected reason. See the log for details.")
+    names = [info.name for info in infos]
+    return {"success": True, "ok": True, "code": "ok", "message": f"The key is accepted. {len(names)} models are visible.",
+            "models": names, "task_models": _check_task_models(config, infos),
+            "tested": "typed key" if typed else "stored key", "key_status": status}
+
+
+PING_PROMPT = 'Reply with the JSON {"status": "ok"}.'
+PING_MAX_OUTPUT = 16
+
+
+def _ping_estimate(config: Any) -> dict[str, Any]:
+    model = config.models.classify
+    input_tokens = estimate_tokens(PING_PROMPT) + 10
+    usd = estimate_cost(config.pricing, model, input_tokens, PING_MAX_OUTPUT, utc_now().date())
+    return {"model": model, "calls": 1, "input_tokens": input_tokens, "max_output_tokens": PING_MAX_OUTPUT,
+            "estimated_usd": usd,
+            "message": f"Uses 1 Gemini call on {model} (about {input_tokens + PING_MAX_OUTPUT} tokens, about "
+                       f"${usd:.5f}). It counts against your daily interactive limit."}
+
+
+@router.get("/gemini-ping/estimate")
+def gemini_ping_estimate(config: ConfigDep) -> dict[str, Any]:
+    return _ping_estimate(config)
+
+
+@router.post("/gemini-ping")
+def gemini_ping(request: Request, config: ConfigDep, db: WriteDb) -> dict[str, Any]:
+    """Optional: one tiny `generateContent` call through the budget guard, recorded in the usage ledger."""
+    estimate = _ping_estimate(config)
+    key = get_gemini_key(config.project_root)
+    if not key:
+        return {"ok": False, "code": "no_key", "message": "No Gemini key is saved yet.", "estimate": estimate}
+    if getattr(request.app.state, "demo_mode", False):
+        return {"ok": True, "code": "ok", "message": "Demo mode: simulated successful test request.", "estimate": estimate}
+    ledger = UsageLedger(db, config.pricing)
+    decision = BudgetGuard(ledger, config.budget).check_generate(estimate["estimated_usd"], interactive=True)
+    if not decision:
+        return {"ok": False, "code": "budget", "message": f"Not sent: {decision.reason}", "estimate": estimate}
+    transport = getattr(request.app.state, "test_gemini_transport", None)
+    model = estimate["model"]
+    try:
+        with GeminiClient(key, config.gemini, transport=transport) as client:
+            answer = client.generate_json(
+                model, system_instruction="Answer with the JSON only.", user_text=PING_PROMPT,
                 response_schema={"type": "object", "properties": {"status": {"type": "string"}}},
-                max_output_tokens=16,
-            )
-        except Exception:
-            pass  # listing succeeded which is the primary credential test
-        client.close()
-        return {"success": True, "models": models}
-    except Exception as exc:
-        logger.warning("Gemini key test failed: %s", exc)
-        return {"success": False, "error": str(exc)}
+                max_output_tokens=PING_MAX_OUTPUT,
+                thinking_level=None if model.startswith("gemini-2.5") else "minimal")
+    except GeminiError as error:
+        from jobhunt.matching.gemini_status import record_gemini_outcome
+        record_gemini_outcome(db, ok=False, error=error)
+        code, message = explain_gemini_error(error)
+        return {"ok": False, "code": code, "message": message, "estimate": estimate}
+    ledger.record(model, "experiment", input_tokens=answer.input_tokens, output_tokens=answer.output_tokens,
+                  note="settings test request")
+    return {"ok": True, "code": "ok", "message": "Gemini answered the test request.", "estimate": estimate,
+            "input_tokens": answer.input_tokens, "output_tokens": answer.output_tokens}
 
 
 @router.get("/models")
 def get_available_models(request: Request, config: ConfigDep) -> dict[str, Any]:
-    """Get selectable models for scoring, tailoring, writing with availability warnings."""
-    is_demo = getattr(request.app.state, "demo_mode", False)
+    """Selectable models, with a warning for any configured task model missing from the key's `models.list`."""
     key = get_gemini_key(config.project_root)
-
-    available_models: list[str] = []
-    if is_demo or not key:
-        available_models = [
-            "gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-2.5-pro",
-            "gemini-2.5-flash", "gemini-1.5-pro", "gemini-1.5-flash",
-        ]
-    else:
+    is_demo = getattr(request.app.state, "demo_mode", False)
+    infos: list[ModelInfo] = []
+    list_error: str | None = None
+    if key or is_demo:
         try:
-            transport = getattr(request.app.state, "test_gemini_transport", None)
-            with GeminiClient(key, config.gemini, transport=transport) as client:
-                available_models = client.list_models()
-        except Exception:
-            available_models = [
-                "gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-2.5-pro",
-                "gemini-2.5-flash", "gemini-1.5-pro", "gemini-1.5-flash",
-            ]
-
-    # Check for warnings on configured models
-    warnings: dict[str, str] = {}
-    for task, model_name in [
-        ("score", config.models.score),
-        ("classify", config.models.classify),
-        ("tailoring", config.tailoring.model),
-        ("writing", config.writing.model),
-    ]:
-        if available_models and model_name not in available_models:
-            warnings[task] = f"Configured model '{model_name}' is not recognized or available for your key."
-
+            infos = _list_infos(request, config, key)
+        except GeminiError as error:
+            list_error = explain_gemini_error(error)[1]
+        except Exception:  # noqa: BLE001
+            logger.exception("model list failed")
+            list_error = "The model list could not be loaded."
+    else:
+        list_error = "No Gemini key is saved yet."
+    available_models = [info.name for info in infos if info.can_generate]
+    task_models = _check_task_models(config, infos) if infos else []
     return {
         "available_models": available_models,
         "preferences": PREFERENCE_MODELS,
-        "current": {
-            "score": config.models.score,
-            "classify": config.models.classify,
-            "tailoring": config.tailoring.model,
-            "writing": config.writing.model,
-        },
-        "warnings": warnings,
+        "current": {task: name for task, name in _task_models(config)},
+        "warnings": {line["task"]: line["message"] for line in task_models if not line["ok"]},
+        "task_models": task_models,
+        "list_error": list_error,
     }
 
 
@@ -280,6 +374,126 @@ def update_budget(body: BudgetUpdateRequest, config: ConfigDep) -> dict[str, Any
     return {"status": "ok", "budget": updates}
 
 
+TAILORING_ORDERINGS = ("relevance", "reverse_chronological")
+TAILORING_SECTION_ORDERS = ("default", "projects_first", "experience_first", "by_family")
+TAILORING_WEIGHT_KEYS = ("semantic", "terms", "family", "impact", "recency", "priority", "flagship")
+
+
+def _tailoring_view(config: Any) -> dict[str, Any]:
+    dynamic = config.tailoring.dynamic
+    return {
+        "mode": config.tailoring.mode,
+        "dynamic": {
+            "min_projects": dynamic.min_projects, "max_projects": dynamic.max_projects,
+            "min_bullets_per_entry": dynamic.min_bullets_per_entry, "max_bullets_per_entry": dynamic.max_bullets_per_entry,
+            "ordering": dynamic.ordering, "section_order": dynamic.section_order, "plan_boost": dynamic.plan_boost,
+            "use_model_plan": dynamic.use_model_plan, "weights": dict(dynamic.weights),
+            "fill_target_min": dynamic.fill_target_min,
+        },
+        "strength": {"low_below": config.tailoring.strength_low_below, "high_from": config.tailoring.strength_high_from},
+        "choices": {"ordering": list(TAILORING_ORDERINGS), "section_order": list(TAILORING_SECTION_ORDERS),
+                    "weights": list(TAILORING_WEIGHT_KEYS)},
+    }
+
+
+class TailoringDynamicUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    min_projects: int | None = Field(default=None, ge=0, le=8)
+    max_projects: int | None = Field(default=None, ge=1, le=8)
+    min_bullets_per_entry: int | None = Field(default=None, ge=1, le=6)
+    max_bullets_per_entry: int | None = Field(default=None, ge=1, le=6)
+    ordering: str | None = None
+    section_order: str | None = None
+    plan_boost: float | None = Field(default=None, ge=0.0, le=0.5)
+    use_model_plan: bool | None = None
+    fill_target_min: float | None = Field(default=None, ge=0.5, le=0.98)
+    weights: dict[str, float] | None = None
+
+
+class TailoringUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mode: str | None = None
+    dynamic: TailoringDynamicUpdate | None = None
+    strength_low_below: float | None = Field(default=None, ge=0.0, le=1.0)
+    strength_high_from: float | None = Field(default=None, ge=0.0, le=1.0)
+
+
+@router.get("/tailoring")
+def get_tailoring_settings(config: ConfigDep, db: ReadDb) -> dict[str, Any]:
+    """Tailoring mode and the dynamic engine's settings, plus whether each base resume can use dynamic mode (and why not)."""
+    from jobhunt.tailoring.dynamic.engine import support_report
+    from jobhunt.tailoring.service import make_tailor
+
+    view = _tailoring_view(config)
+    tailor, client = make_tailor(db, config, use_llm=False)
+    try:
+        view["support"] = support_report(tailor)
+    except Exception as error:  # noqa: BLE001 - settings must load even when the base resumes cannot be read
+        view["support"] = []
+        view["support_error"] = f"{type(error).__name__}: {str(error)[:120]}"
+    finally:
+        if client is not None:
+            client.close()
+    return view
+
+
+@router.put("/tailoring")
+@router.post("/tailoring")
+def update_tailoring_settings(body: TailoringUpdate, request: Request, config: ConfigDep) -> dict[str, Any]:
+    """Save to data/settings.yaml (config.yaml is never rewritten). Switching to dynamic is refused while no base resume can use it."""
+    updates: dict[str, Any] = {}
+    if body.mode is not None:
+        if body.mode not in {"classic", "dynamic"}:
+            raise HTTPException(status_code=422, detail="mode must be classic or dynamic")
+        updates["mode"] = body.mode
+    if body.strength_low_below is not None:
+        updates["strength_low_below"] = body.strength_low_below
+    if body.strength_high_from is not None:
+        updates["strength_high_from"] = body.strength_high_from
+    current = config.tailoring.dynamic
+    if body.dynamic is not None:
+        dyn = body.dynamic.model_dump(exclude_none=True)
+        for key, choices in (("ordering", TAILORING_ORDERINGS), ("section_order", TAILORING_SECTION_ORDERS)):
+            if key in dyn and dyn[key] not in choices:
+                raise HTTPException(status_code=422, detail=f"{key} must be one of: {', '.join(choices)}")
+        if "weights" in dyn:
+            unknown = sorted(set(dyn["weights"]) - set(TAILORING_WEIGHT_KEYS))
+            if unknown or any(v < 0 for v in dyn["weights"].values()) or not any(v > 0 for v in dyn["weights"].values()):
+                raise HTTPException(status_code=422, detail="weights: use only " + ", ".join(TAILORING_WEIGHT_KEYS) +
+                                    " with non-negative numbers and at least one above zero")
+            dyn["weights"] = {**current.weights, **dyn["weights"]}
+        low = dyn.get("min_projects", current.min_projects)
+        high = dyn.get("max_projects", current.max_projects)
+        if low > high:
+            raise HTTPException(status_code=422, detail="min_projects cannot be larger than max_projects")
+        if dyn.get("min_bullets_per_entry", current.min_bullets_per_entry) > dyn.get("max_bullets_per_entry", current.max_bullets_per_entry):
+            raise HTTPException(status_code=422, detail="min_bullets_per_entry cannot be larger than max_bullets_per_entry")
+        updates["dynamic"] = dyn
+    if updates.get("strength_low_below", config.tailoring.strength_low_below) > updates.get("strength_high_from", config.tailoring.strength_high_from):
+        raise HTTPException(status_code=422, detail="strength_low_below cannot be above strength_high_from")
+    write_settings_file({"tailoring": updates}, config.project_root, data_dir=config.data_dir)
+    return {"status": "ok", **_tailoring_view(reload_tailoring(request, config))}
+
+
+def reload_tailoring(request: Request, config: Any) -> Any:
+    """Take saved tailoring settings effect now: only the `tailoring` section of the running config is replaced
+    (database and paths stay as they are). Returns the config now in force."""
+    import dataclasses
+
+    from jobhunt.config import load_config
+
+    try:
+        fresh = load_config(config.project_root / "config.yaml", data_dir=config.data_dir)
+        live = dataclasses.replace(config, tailoring=fresh.tailoring)
+        request.app.state.config = live
+        return live
+    except Exception as error:  # noqa: BLE001 - the file is saved; the running app keeps its previous values until restart
+        logger.warning("tailoring settings saved but not applied to the running app: %s", error)
+        return config
+
+
 @router.get("/schedule")
 def get_schedule_view(config: ConfigDep) -> dict[str, Any]:
     """Return configured schedule times and background installer status."""
@@ -306,7 +520,12 @@ class ScheduleUpdateRequest(BaseModel):
 @router.post("/schedule")
 @router.put("/schedule")
 def update_schedule(body: ScheduleUpdateRequest, config: ConfigDep) -> dict[str, Any]:
-    """Save schedule preferences to data/settings.yaml."""
+    """Save schedule preferences to data/settings.yaml (times must be HH:MM, 24-hour)."""
+    clock = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+    bad = [t for t in [*(body.ingest_times or []), *(t for t in (body.match_time, body.triage_time) if t is not None)]
+           if not clock.match(t)]
+    if bad:
+        raise HTTPException(status_code=422, detail=f"Times must look like 09:30 (24-hour). Not valid: {', '.join(bad)}")
     updates: dict[str, Any] = {"schedule": {}}
     if body.backend is not None:
         updates["schedule"]["backend"] = body.backend

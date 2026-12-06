@@ -628,12 +628,24 @@ export interface SetupState {
   demo_mode?: boolean
 }
 
+export interface GeminiBillingHealth {
+  status: 'ok' | 'billing' | 'quota' | string
+  label: string
+  message: string
+  since?: string | null
+  last_seen_at?: string | null
+  recent_error_24h: boolean
+  recent_code?: number | null
+  detail?: string | null
+}
+
 export interface Health {
   freshness?: FreshnessHealth | null
   triage?: TriageHealth | null
   schedule?: ScheduleHealth | null
   matching: MatchingHealth | null
   budget_forecast?: BudgetForecast | null
+  gemini_billing?: GeminiBillingHealth | null
   last_morning_check?: string | null
   readiness?: ReadinessChecklist | null
   generated_at: string
@@ -870,6 +882,7 @@ export interface ResumeItem {
   page_count: number | null
   validator_status: 'ok' | 'failed' | null
   advice_source: 'gemini' | 'deterministic'
+  model_failure?: { code: string; text: string } | null
   model: string
   cost_usd: number
   run_status: 'ok' | 'fallback' | 'failed'
@@ -885,7 +898,138 @@ export interface ResumeItem {
   tailoring_strength?: TailoringStrength
 }
 
+// --- dynamic tailoring (v18b) ---------------------------------------------------------------------
+
+export interface DynamicFactScore {
+  fact_id: string
+  parts: Record<string, number>
+  total: number
+  covered: string[]
+  unavailable: string[]
+}
+
+export interface DynamicSelectedFact {
+  fact_id: string
+  text: string
+  variant: string
+  pinned: boolean
+  reason: string
+  score: DynamicFactScore
+  gain: number
+  has_shorter: boolean
+}
+
+export interface DynamicEntry {
+  entry_id: string
+  kind: 'project' | 'experience'
+  title: string
+  flagship: boolean
+  source: string
+  facts: DynamicSelectedFact[]
+}
+
+export interface DynamicAlternative {
+  fact_id: string
+  entry: string
+  text: string
+  value: number
+  covered: string[]
+  reason: string
+}
+
+export interface EvidenceGap {
+  term: string
+  weight: number
+  in_title: boolean
+  evidence_in_pool: boolean
+  listed_in_skills: boolean
+}
+
+export interface DynamicPlanInfo {
+  used: boolean
+  reason: string
+  boosts: Record<string, number>
+  avoid: string[]
+  ignored_ids: string[]
+}
+
+export interface DynamicSelection {
+  entries: DynamicEntry[]
+  alternatives: DynamicAlternative[]
+  gaps: EvidenceGap[]
+  plan: DynamicPlanInfo
+  fill: number
+  loops: number
+  weights_used: Record<string, number>
+  unavailable_parts: string[]
+  ordering: string
+  section_order: string
+  family: string | null
+  level: string | null
+  locks: string[]
+  excludes: string[]
+  pool: { projects: number; facts: number; held_back: string[] }
+  limits: { min_projects: number; max_projects: number; max_bullets_per_entry: number }
+}
+
+export interface EvidenceGapsResponse {
+  ready: boolean
+  reasons: string[]
+  gaps: EvidenceGap[]
+  note: string
+}
+
+export interface CompareSide {
+  engine: 'classic' | 'dynamic'
+  status: string
+  pages?: number
+  fill?: number
+  validator_ok?: boolean
+  message?: string
+  coverage?: number | null
+  projects?: string[]
+  bullets?: number | null
+  missing?: string[]
+  has_pdf: boolean
+  pdf: string | null
+}
+
+export interface CompareResponse {
+  job_id: number
+  classic: CompareSide
+  dynamic: CompareSide
+}
+
+export interface DynamicSupportItem {
+  base: string
+  template_id: string
+  dynamic_ready: boolean
+  reasons: string[]
+}
+
+export interface TailoringSettingsView {
+  mode: 'classic' | 'dynamic'
+  dynamic: {
+    min_projects: number
+    max_projects: number
+    min_bullets_per_entry: number
+    max_bullets_per_entry: number
+    ordering: string
+    section_order: string
+    plan_boost: number
+    use_model_plan: boolean
+    weights: Record<string, number>
+    fill_target_min: number
+  }
+  strength: { low_below: number; high_from: number }
+  choices: { ordering: string[]; section_order: string[]; weights: string[] }
+  support: DynamicSupportItem[]
+  support_error?: string
+}
+
 export interface ResumeDetail extends ResumeItem {
+  engine?: 'classic' | 'dynamic'
+  dynamic?: DynamicSelection | null
   change_summary: Record<string, unknown>
   change_text: string[]
   diff_vs_previous: string | null
@@ -1059,4 +1203,100 @@ export interface AuditReviewState {
   local_ci: [number, number]
   acting_rules: AuditActingRule[]
 }
+
+export interface ProjectItem {
+  id: number
+  profile_id: string
+  slug: string
+  title: string
+  status: 'active' | 'archived'
+  role: string
+  start: string
+  end: string
+  links: string[]
+  stack: string[]
+  one_liner: string
+  detail_text: string
+  priority: number
+  flagship: boolean
+  created_at: string
+  updated_at: string
+  content_hash: string
+  facts_approved: number
+  facts_stale: number
+  candidates?: number
+}
+
+export interface ProjectFacets {
+  stacks: string[]
+  active_count: number
+  archived_count: number
+  flagship_count: number
+  facts_approved_total: number
+  facts_stale_total: number
+}
+
+export interface ProjectsListResponse {
+  projects: ProjectItem[]
+  total: number
+  facets: ProjectFacets
+}
+
+export interface ProjectFactItem {
+  fact_id: string
+  text: string
+  source_quote: string
+  stale: boolean
+  metric: string
+  tags: string[]
+  keywords: string[]
+  variants: string[]
+  ticked: boolean
+  archived: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface ProjectDetailResponse {
+  status: string
+  project: ProjectItem
+  facts: ProjectFactItem[]
+}
+
+export interface CandidateFactItem {
+  text: string
+  skills: string[]
+  metric: string | null
+  evidence_quote: string
+  style_tags: string[]
+  variants: string[]
+  priority?: string
+  must_keep?: boolean
+}
+
+export interface ValidatedCandidateItem {
+  candidate: CandidateFactItem
+  valid: boolean
+  problems: string[]
+  rule_broken: string | null
+  is_duplicate: boolean
+  duplicate_fact_id: string | null
+  duplicate_fact_text: string | null
+  /** Visible warnings that do not reject the candidate, e.g. "term not found in your write-up: Redis, check it". */
+  warnings?: string[]
+  unrecognised_terms?: string[]
+  has_warnings?: boolean
+}
+
+export interface SuggestFactsResponse {
+  status: string
+  model?: string
+  input_tokens?: number
+  output_tokens?: number
+  valid_count: number
+  rejected_count: number
+  valid_candidates: ValidatedCandidateItem[]
+  rejected_candidates: ValidatedCandidateItem[]
+}
+
 

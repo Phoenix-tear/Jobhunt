@@ -340,6 +340,24 @@ llm:
 # The model's job is narrow and verifiable: choose the recipe / summary variant, rank bullets, extract job
 # keywords. It never writes resume text; summaries are approved variants (data/profile/summaries.md).
 tailoring:
+  mode: classic              # classic (the default, unchanged) | dynamic (v18b: choose from any number of approved facts and projects)
+  # What a brand-new profile starts in when the setup wizard is first completed, if a base resume supports dynamic. It never changes
+  # an existing profile, a saved choice, or a profile that already has tailored resumes. "dynamic" because the v18b evaluation gate
+  # passed (data/eval/v18b_report.md); set it to classic to opt out.
+  fresh_profile_mode: dynamic
+  # Dynamic mode is opt-in. Every bullet is the exact text of an approved fact variant (or a bullet of your own .tex); the model
+  # never writes resume text. Edit these in Settings > Tailoring; anything omitted keeps the default shown here.
+  # dynamic:
+  #   weights: {semantic: 0.20, terms: 0.40, family: 0.08, impact: 0.10, recency: 0.05, priority: 0.10, flagship: 0.07}
+  #   min_projects: 2          # projects shown (2..5 by default)
+  #   max_projects: 5
+  #   min_bullets_per_entry: 1
+  #   max_bullets_per_entry: 4
+  #   ordering: relevance      # relevance | reverse_chronological
+  #   section_order: default   # default | projects_first | experience_first | by_family
+  #   use_model_plan: false    # one model call per click that may suggest ids; validated, bounded, never text
+  #   plan_boost: 0.15
+  #   fill_target_min: 0.85
   llm_enabled: true          # false: deterministic recipe / keyword selection only (no model call)
   provider: gemini           # gemini | anthropic (set ANTHROPIC_API_KEY in .env; never required)
   model: gemini-2.5-pro      # strongest generally available Pro-tier model with structured output (3.1 Pro is preview)

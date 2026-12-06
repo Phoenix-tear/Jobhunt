@@ -12,6 +12,8 @@ import logging
 import os
 import re
 import subprocess
+from collections.abc import Mapping
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -50,6 +52,22 @@ def secure_permissions(path: Path) -> None:
 from dataclasses import dataclass
 
 
+SOURCE_SAVED = "saved"
+SOURCE_ENVIRONMENT = "environment"
+SOURCE_DOTENV = "dotenv"
+SOURCE_LOCAL_CONFIG = "local_config"
+SOURCE_TRACKED_CONFIG = "tracked_config"
+
+# Human labels shown in the UI, the doctor and reports (never contain a key).
+SOURCE_LABELS: dict[str, str] = {
+    SOURCE_SAVED: "saved in Settings",
+    SOURCE_ENVIRONMENT: "environment variable",
+    SOURCE_DOTENV: ".env",
+    SOURCE_LOCAL_CONFIG: "config.local.yaml",
+    SOURCE_TRACKED_CONFIG: "config.yaml",
+}
+
+
 @dataclass(frozen=True)
 class ResolvedSecret:
     key: str
@@ -57,40 +75,55 @@ class ResolvedSecret:
     source_path: Path | None = None
     is_safe: bool = True
     warning: str | None = None
+    source_id: str = ""
 
 
-def resolve_gemini_key(project_root: Path | None = None) -> ResolvedSecret:
-    """Resolve Gemini API key across all supported locations in precedence order.
+@dataclass(frozen=True)
+class KeyCandidate:
+    """One place a Gemini key was found. `key` is the secret: never serialise this object."""
 
-    Resolution order:
-    1. Runtime environment variable: GEMINI_API_KEY
-    2. Dedicated owner-only file: .secrets/gemini_api_key
-    3. Project environment file: .env (GEMINI_API_KEY=...)
-    4. Local configuration: config.local.yaml (gemini.api_key)
-    5. Tracked configuration: config.yaml (gemini.api_key) -> flags unsafe warning!
+    source_id: str
+    label: str
+    key: str
+    path: Path | None = None
+    is_safe: bool = True
 
-    Returns a ResolvedSecret containing the key, the source description (path only,
-    never the value), and an is_safe flag.
+
+def clean_key(raw: str) -> str:
+    """Trim whitespace, a BOM and one pair of surrounding quotes (a pasted key often has them)."""
+    value = raw.replace("﻿", "").strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        value = value[1:-1].strip()
+    return value
+
+
+def gather_gemini_keys(project_root: Path | None = None, environ: Mapping[str, str] | None = None) -> list[KeyCandidate]:
+    """Every Gemini key found, in PRECEDENCE order (first wins).
+
+    1. `.secrets/gemini_api_key`: the key saved through Settings. It is the most deliberate action and wins,
+       so an older key left in `.env` or in a shell variable can never shadow a fresh save.
+    2. environment variable GEMINI_API_KEY
+    3. `.env` (GEMINI_API_KEY=...)
+    4. `config.local.yaml` (gemini.api_key)
+    5. `config.yaml` (gemini.api_key): a tracked file, flagged unsafe.
     """
     root = project_root or Path.cwd()
+    env = os.environ if environ is None else environ
+    found: list[KeyCandidate] = []
 
-    # 1. Environment variable
-    env_val = os.environ.get("GEMINI_API_KEY", "").strip()
-    if env_val:
-        return ResolvedSecret(key=env_val, source="environment variable GEMINI_API_KEY", source_path=None, is_safe=True)
-
-    # 2. Dedicated secret file under .secrets/
-    secrets_dir = get_secrets_dir(root)
-    key_file = secrets_dir / GEMINI_KEY_FILENAME
+    key_file = get_secrets_dir(root) / GEMINI_KEY_FILENAME
     if key_file.is_file():
         try:
-            content = key_file.read_text(encoding="utf-8").strip()
-            if content:
-                return ResolvedSecret(key=content, source=".secrets/gemini_api_key", source_path=key_file, is_safe=True)
+            content = clean_key(key_file.read_text(encoding="utf-8"))
         except OSError:
-            pass
+            content = ""
+        if content:
+            found.append(KeyCandidate(SOURCE_SAVED, SOURCE_LABELS[SOURCE_SAVED], content, key_file))
 
-    # 3. .env file
+    env_val = clean_key(env.get("GEMINI_API_KEY", ""))
+    if env_val:
+        found.append(KeyCandidate(SOURCE_ENVIRONMENT, SOURCE_LABELS[SOURCE_ENVIRONMENT], env_val))
+
     env_path = root / ".env"
     if env_path.is_file():
         try:
@@ -100,58 +133,73 @@ def resolve_gemini_key(project_root: Path | None = None) -> ResolvedSecret:
                     continue
                 if line.startswith("export "):
                     line = line[len("export "):].lstrip()
-                k, sep, v = line.partition("=")
-                if k.strip() == "GEMINI_API_KEY":
-                    val = v.strip()
-                    if len(val) >= 2 and val[0] == val[-1] and val[0] in "\"'":
-                        val = val[1:-1]
-                    else:
-                        val = val.split(" #", 1)[0].rstrip()
-                    if val:
-                        return ResolvedSecret(key=val, source=".env", source_path=env_path, is_safe=True)
+                name, _sep, value = line.partition("=")
+                if name.strip() == "GEMINI_API_KEY":
+                    value = value.strip()
+                    if not (len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'"):
+                        value = value.split(" #", 1)[0].rstrip()
+                    value = clean_key(value)
+                    if value:
+                        found.append(KeyCandidate(SOURCE_DOTENV, SOURCE_LABELS[SOURCE_DOTENV], value, env_path))
+                        break
         except OSError:
             pass
 
-    # 4. config.local.yaml
-    local_cfg = root / "config.local.yaml"
-    if local_cfg.is_file():
+    for source_id, filename, safe in ((SOURCE_LOCAL_CONFIG, "config.local.yaml", True),
+                                      (SOURCE_TRACKED_CONFIG, "config.yaml", False)):
+        path = root / filename
+        if not path.is_file():
+            continue
         try:
             import yaml
-            parsed = yaml.safe_load(local_cfg.read_text(encoding="utf-8"))
-            if isinstance(parsed, dict):
-                gem_sec = parsed.get("gemini", {})
-                if isinstance(gem_sec, dict) and gem_sec.get("api_key"):
-                    return ResolvedSecret(
-                        key=str(gem_sec["api_key"]).strip(),
-                        source="config.local.yaml",
-                        source_path=local_cfg,
-                        is_safe=True,
-                    )
-        except Exception:
-            pass
 
-    # 5. config.yaml (tracked file - unsafe!)
-    tracked_cfg = root / "config.yaml"
-    if tracked_cfg.is_file():
+            parsed = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001 - an unreadable config file must not break key lookup
+            continue
+        section = parsed.get("gemini", {}) if isinstance(parsed, dict) else {}
+        value = clean_key(str(section.get("api_key", ""))) if isinstance(section, dict) and section.get("api_key") else ""
+        if value and not value.startswith("${"):
+            found.append(KeyCandidate(source_id, SOURCE_LABELS[source_id], value, path, is_safe=safe))
+    return found
+
+
+def resolve_gemini_key(project_root: Path | None = None, environ: Mapping[str, str] | None = None) -> ResolvedSecret:
+    """The one Gemini key every part of the app uses (web server, CLI, scheduled tasks, doctor).
+
+    See `gather_gemini_keys` for the precedence. Returns the key, a label for where it came from (never the
+    value), and an `is_safe` flag (False for the tracked `config.yaml`).
+    """
+    found = gather_gemini_keys(project_root, environ)
+    if not found:
+        return ResolvedSecret(key="", source="none", source_path=None, is_safe=True)
+    first = found[0]
+    warning = None if first.is_safe else "Gemini API key found in tracked file config.yaml! Move it to .secrets/ or .env."
+    return ResolvedSecret(key=first.key, source=first.label, source_path=first.path, is_safe=first.is_safe,
+                          warning=warning, source_id=first.source_id)
+
+
+def gemini_key_status(project_root: Path | None = None, environ: Mapping[str, str] | None = None) -> dict[str, Any]:
+    """Masked status for the UI: present, source label, last4, mtime and `shadowed_keys: [{source, source_id, last4}]`.
+
+    `shadowed_keys` lists a lower-priority key that DIFFERS from the winning one (the same key repeated in two
+    places is not a problem and is not listed). Only labels and the last 4 characters are ever returned.
+    """
+    found = gather_gemini_keys(project_root, environ)
+    if not found:
+        return {"present": False, "source": "none", "source_id": "none", "last4": "", "mtime": None,
+                "shadowed_keys": [], "is_safe": True}
+    winner = found[0]
+    mtime = None
+    if winner.path is not None:
         try:
-            import yaml
-            parsed = yaml.safe_load(tracked_cfg.read_text(encoding="utf-8"))
-            if isinstance(parsed, dict):
-                gem_sec = parsed.get("gemini", {})
-                if isinstance(gem_sec, dict) and gem_sec.get("api_key"):
-                    val = str(gem_sec["api_key"]).strip()
-                    if val and not val.startswith("${"):
-                        return ResolvedSecret(
-                            key=val,
-                            source="config.yaml",
-                            source_path=tracked_cfg,
-                            is_safe=False,
-                            warning="Gemini API key found in tracked file config.yaml! Move it to .secrets/ or .env.",
-                        )
-        except Exception:
-            pass
-
-    return ResolvedSecret(key="", source="none", source_path=None, is_safe=True)
+            mtime = datetime.fromtimestamp(winner.path.stat().st_mtime, tz=timezone.utc).isoformat()
+        except OSError:
+            mtime = None
+    shadowed = [{"source": c.label, "source_id": c.source_id, "last4": get_secret_info(c.key)["last4"]}
+                for c in found[1:] if c.key != winner.key]
+    return {"present": True, "source": winner.label, "source_id": winner.source_id,
+            "last4": get_secret_info(winner.key)["last4"], "mtime": mtime, "shadowed_keys": shadowed,
+            "is_safe": winner.is_safe}
 
 
 def get_gemini_key(project_root: Path | None = None) -> str:
@@ -159,22 +207,59 @@ def get_gemini_key(project_root: Path | None = None) -> str:
     return resolve_gemini_key(project_root).key
 
 
+class InvalidKeyError(ValueError):
+    """The text the user pasted cannot be a Gemini key (spaces inside, absurd length)."""
+
+
 def set_gemini_key(key: str, project_root: Path | None = None) -> None:
-    """Write Gemini API key to .secrets/gemini_api_key with owner-only permissions."""
+    """Write the Gemini API key to `.secrets/gemini_api_key` (atomic replace, owner-only permissions).
+
+    An empty string removes the saved key. The file is written to a temporary name first and renamed, so a crash
+    never leaves a half-written key; permissions are tightened on the temporary file before the rename.
+    """
     secrets_dir = get_secrets_dir(project_root)
     secrets_dir.mkdir(parents=True, exist_ok=True)
     secure_permissions(secrets_dir)
 
     key_file = secrets_dir / GEMINI_KEY_FILENAME
-    stripped = key.strip()
+    stripped = clean_key(key)
     if not stripped:
         if key_file.is_file():
             key_file.unlink()
         return
+    if re.search(r"\s", stripped) or not 8 <= len(stripped) <= 200:
+        raise InvalidKeyError("That does not look like a Gemini API key (it should be one line without spaces).")
 
-    key_file.write_text(stripped, encoding="utf-8")
-    secure_permissions(key_file)
+    temporary = key_file.with_name(GEMINI_KEY_FILENAME + ".tmp")
+    temporary.write_text(stripped, encoding="utf-8")
+    secure_permissions(temporary)
+    os.replace(temporary, key_file)
     register_secret(stripped)
+
+
+def remove_gemini_key_from_env_file(project_root: Path | None = None) -> dict[str, Any]:
+    """Delete the GEMINI_API_KEY line from `.env` after copying the file to `.env.bak`. Called only by an explicit click."""
+    env_path = (project_root or Path.cwd()) / ".env"
+    if not env_path.is_file():
+        return {"removed": False, "backup": None}
+    original = env_path.read_text(encoding="utf-8")
+    kept: list[str] = []
+    removed = False
+    for raw_line in original.splitlines(keepends=True):
+        stripped = raw_line.strip()
+        if stripped.startswith("export "):
+            stripped = stripped[len("export "):].lstrip()
+        if not stripped.startswith("#") and stripped.partition("=")[0].strip() == "GEMINI_API_KEY":
+            removed = True
+            continue
+        kept.append(raw_line)
+    if not removed:
+        return {"removed": False, "backup": None}
+    backup = env_path.with_name(".env.bak")
+    backup.write_text(original, encoding="utf-8")
+    secure_permissions(backup)
+    env_path.write_text("".join(kept), encoding="utf-8")
+    return {"removed": True, "backup": backup.name}
 
 
 def get_secret_info(key: str | None) -> dict[str, Any]:

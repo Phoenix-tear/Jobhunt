@@ -368,22 +368,26 @@ def compute_similarity(connection: sqlite3.Connection, config: Config, *, clock:
         stats.seconds = time.perf_counter() - started
         return stats
 
-    # Refuse mixing across different dimensions or models
+    # Refuse mixing across different dimensions for the active model, or when no profile exists for it
     try:
-        stored_prof_dims = [
-            r["dimensions"] for r in connection.execute("SELECT DISTINCT dimensions FROM profile_embeddings").fetchall()
+        model_prof_dims = [
+            r["dimensions"] for r in connection.execute(
+                "SELECT DISTINCT dimensions FROM profile_embeddings WHERE model = ?", (settings.model,)
+            ).fetchall()
         ]
-        if stored_prof_dims and any(d != settings.dimensions for d in stored_prof_dims):
+        if model_prof_dims and any(d != settings.dimensions for d in model_prof_dims):
             raise ValueError(
-                f"Embedding vector dimension mismatch: stored profile embeddings are {stored_prof_dims}d "
+                f"Embedding vector dimension mismatch: stored profile embeddings are {model_prof_dims}d "
                 f"while current config uses {settings.dimensions}d ({settings.model}). Mixing is refused; recompute embeddings."
             )
-        stored_job_dims = [
-            r["dimensions"] for r in connection.execute("SELECT DISTINCT dimensions FROM job_embeddings").fetchall()
+        model_job_dims = [
+            r["dimensions"] for r in connection.execute(
+                "SELECT DISTINCT dimensions FROM job_embeddings WHERE model = ?", (settings.model,)
+            ).fetchall()
         ]
-        if stored_job_dims and any(d != settings.dimensions for d in stored_job_dims):
+        if model_job_dims and any(d != settings.dimensions for d in model_job_dims):
             raise ValueError(
-                f"Embedding vector dimension mismatch: stored job embeddings are {stored_job_dims}d "
+                f"Embedding vector dimension mismatch: stored job embeddings are {model_job_dims}d "
                 f"while current config uses {settings.dimensions}d ({settings.model}). Mixing is refused; recompute embeddings."
             )
     except sqlite3.OperationalError:
@@ -402,6 +406,17 @@ def compute_similarity(connection: sqlite3.Connection, config: Config, *, clock:
                ORDER BY profile_name""", (settings.model, settings.dimensions),
         ).fetchall()
     if not profile_rows:
+        try:
+            stored_prof_dims = [
+                r["dimensions"] for r in connection.execute("SELECT DISTINCT dimensions FROM profile_embeddings").fetchall()
+            ]
+            if stored_prof_dims and any(d != settings.dimensions for d in stored_prof_dims):
+                raise ValueError(
+                    f"Embedding vector dimension mismatch: stored profile embeddings are {stored_prof_dims}d "
+                    f"while current config uses {settings.dimensions}d ({settings.model}). Mixing is refused; recompute embeddings."
+                )
+        except sqlite3.OperationalError:
+            pass
         return stats
     names = [row["profile_name"] for row in profile_rows]
     profile_matrix = np.vstack([unpack(row["vector"]) for row in profile_rows]).astype("float32")

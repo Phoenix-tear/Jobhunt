@@ -62,7 +62,7 @@ describe('Skill gaps', () => {
     const row = (await screen.findByText('Spring Boot')).closest('tr') as HTMLElement
     expect(within(row).getByText('74')).toBeInTheDocument()
     expect(within(row).getByText(/Java Developer \(Acme\) · Backend Engineer \(Globex\)/)).toBeInTheDocument()
-    expect(screen.getByText(/812 relevant open jobs checked/)).toBeInTheDocument()
+    expect(screen.getByText(/relevant open jobs checked/)).toHaveTextContent('812 relevant open jobs checked')
     expect(api.calls.every((call) => call.method === 'GET')).toBe(true)
   })
 })

@@ -26,6 +26,8 @@ Generated from the codebase, migrations (`001` through `026`), and configuration
 | `matching/` | Relevance gate, seniority rules, location policy, vector embeddings, ranker, and LLM triage. Contains: `triage.py` (judge, quote verification), `triage_cascade.py` (cascade decision tree), `triage_local_judge.py` (local Ollama judge), `triage_audit.py` (label voting and metrics), `budget.py` (cost guards and forecasting). |
 | `resumes/` | Multi-template resume system (`templates.py`): Jake's Resume, Awesome-CV, Moderncv, Deedy, AltaCV, Simple-Itemize. Enforces formatting and single-page constraints. |
 | `tailoring/` | Resume tailoring engine: LaTeX parsing and AST modification, fact extraction, ATS keyword weighting, single-page budgeting, and compilation via Tectonic. |
+| `tailoring/blocks.py`, `tailoring/assemble.py` | Template-aware block renderer (v18b): learns a project and an experience block from your own `.tex` (custom macros, Jake's, plain itemize, Awesome-CV), re-renders every real block from its own values as a round-trip proof, and assembles a document from blocks, skills, summary and section order. |
+| `tailoring/dynamic/` | Dynamic engine (v18b): `terms.py` (job understanding), `pool.py` (approved facts and their variants), `scoring.py`, `selection.py` (submodular selection, locks and excludes), `plan.py` (optional model plan: ids only), `engine.py` (compile-verified fit, validator, explanations, cache key), `yardstick.py` and `evaluate.py` (the offline evaluation gate). |
 | `writing/` | AI-assisted cover letter and question answering: staged pipeline (plan, draft, edit), fact-checking validator, and knock-out scanner. |
 | `schedule/` | Modular automation scheduling: `definitions.py` (task specs, triggers), `morning_check.py` (daily system report), and backends: `backends/windows.py`, `backends/macos.py`, `backends/in_app.py`. |
 | `settings/` | Multi-layer settings and secret management (`secrets.py`, `storage.py`). Safe mutations persist to `data/settings.yaml`. |
@@ -106,6 +108,10 @@ liveness-check (before shortlist scoring)                   ▼
 | `/api/resumes` | GET | Lists all generated resume versions, lifecycle status, and metrics. |
 | `/api/jobs/{id}/tailor` | POST | Tailors a 1-page LaTeX resume against job keywords using confirmed facts. |
 | `/api/tailored/{id}/pdf` | GET | Streams compiled 1-page tailored PDF directly to the browser. |
+| `/api/tailoring/dynamic-support` | GET | Which base resumes can use dynamic mode, with reasons when not. |
+| `/api/jobs/{id}/evidence-gaps` | GET | Job requirements no approved fact supports (the resume will not claim them). |
+| `/api/jobs/{id}/tailor/compare` | POST | Classic and dynamic as throwaway previews (no row, no R-number, no model call). |
+| `/api/settings/tailoring` | GET / PUT / POST | Tailoring mode and dynamic-engine settings (validated, written to `data/settings.yaml`, applied live). |
 | `/api/audit/labels` | GET / POST | Records human audit verdict votes (`agree`, `disagree`, `skipped`). |
 | `/api/health` | GET | Health dashboard: pipeline counts, scheduler status, budget forecast, doctor checks. |
 
@@ -143,6 +149,24 @@ Database migrations are strictly additive and versioned. A verified pre-migratio
 | `024` | `person_agnostic_profiles` | Generalized schema decoupling profile data from specific candidate names. |
 | `025` | `setup_state` | `setup_state` key-value store persisting onboarding wizard progress. |
 | `026` | `embeddings_provider` | Metadata columns tracking active vector provider, model, and dimensions. |
+
+---
+
+## 5b. Dynamic Tailoring (v18b)
+
+`tailoring.mode` is `classic` (default) or `dynamic`; a request may override it. The classic path and its cache key are untouched.
+
+1. **Support.** `learn_block_templates` parses the base `.tex`, learns a project and an experience block template and re-renders every real block from its own values. Any difference, an unsupported template (moderncv, unrecognised) or a missing exemplar turns dynamic off for that base and the reasons are shown.
+2. **Pool.** All approved facts (base bullets plus project facts and their approved shorter variants) grouped by entry. Stale, archived and unticked facts are held back and reported.
+3. **Job understanding.** Deterministic: a concept table plus a lexicon from your own facts; title weight, required/optional line weights, repeat bonus. No model call.
+4. **Score and select.** Per fact: semantic (optional; renormalised away when unavailable), terms, family/style tags, impact, recency, priority, flagship. Selection is greedy submodular: coverage gains diminish (1.0 / 0.35 / 0.1), a word-overlap (Jaccard) penalty suppresses near-duplicates, locks/excludes are honoured (exclude wins), every experience keeps at least one bullet, 1 to 4 bullets per entry, 2 to 5 projects.
+5. **Fit.** A line estimate sets the budget; then compile and measure the content fill. Over a page: shorten to a shorter approved variant, else drop the lowest leave-one-out value. Under `fill_target_min`: add the next best. Bounded by `fit_loops`.
+6. **Validate.** The produced `.tex` is re-read: layout, identity (preamble, header, closing, experience headers), every bullet equal to approved text, known projects, summary approved or base, skills a subset of the base, no stray markers. A failure is reported with its reasons.
+7. **Explain.** Every pick carries its reason, score parts and covered terms; near-misses, evidence gaps and the plan outcome are stored in `plan_json["dynamic"]` and returned on `/api/resumes/{id}`.
+
+Optional model plan (`use_model_plan`): one call whose reply is validated JSON naming fact ids and labels only; unknown ids are ignored, the boost is bounded (`plan_boost`), and any failure falls back to the deterministic page with a specific reason.
+
+**Evaluation gate.** `scripts/eval_v18b.py` runs both engines as dry runs on the same jobs and scores them with one shared yardstick (`dynamic/yardstick.py`: classic keyword weights applied to the printed text). Fresh profiles default to dynamic only if the gate passes; an existing profile is never switched automatically.
 
 ---
 

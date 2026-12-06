@@ -66,11 +66,11 @@ function StageCosts({ item }: { item: WritingText }) {
 
 function EstimateLine({ estimate }: { estimate: WritingEstimate }) {
   return (
-    <p className="text-xs text-stone-600 dark:text-stone-300" data-testid="estimate">
+    <p className="text-xs text-text-muted" data-testid="estimate">
       About {estimate.calls} call{estimate.calls === 1 ? '' : 's'} (up to {estimate.max_calls}), roughly ${estimate.estimated_usd.toFixed(3)} (at most $
       {estimate.max_usd.toFixed(3)}). Interactive calls today: {estimate.interactive_used}/{estimate.interactive_limit}.
       {estimate.voice_samples ? ' Your writing samples are used as a style reference.' : ''}
-      {estimate.blocked_reason ? <span className="text-amber-700 dark:text-amber-300"> Blocked: {estimate.blocked_reason}.</span> : null}
+      {estimate.blocked_reason ? <span className="text-warning font-semibold"> Blocked: {estimate.blocked_reason}.</span> : null}
     </p>
   )
 }
@@ -93,13 +93,22 @@ function ConfirmRun({
 }) {
   const estimate = useWritingEstimate(jobId, kind, true)
   return (
-    <div className="space-y-1.5 rounded border border-stone-200 p-2 dark:border-stone-700" role="group" aria-label="Confirm model calls">
-      {estimate.data ? <EstimateLine estimate={estimate.data} /> : <p className="text-xs text-stone-500">Estimating…</p>}
+    <div className="space-y-2 rounded-lg border border-border bg-surface p-3" role="group" aria-label="Confirm model calls">
+      {estimate.data ? <EstimateLine estimate={estimate.data} /> : <p className="text-xs text-text-muted">Estimating…</p>}
       <div className="flex gap-2 text-xs">
-        <button type="button" disabled={busy || !estimate.data} onClick={onConfirm} className="rounded bg-brand-700 px-2 py-1 font-medium text-white hover:bg-brand-800 disabled:opacity-60">
+        <button
+          type="button"
+          disabled={busy || !estimate.data}
+          onClick={onConfirm}
+          className="rounded-md bg-accent px-3 py-1 font-semibold text-on-accent hover:opacity-90 disabled:opacity-50 cursor-pointer transition-colors shadow-xs focus-visible:ring-2 focus-visible:ring-focus-ring"
+        >
           {busy ? 'Working…' : label}
         </button>
-        <button type="button" onClick={onCancel} className="rounded border border-stone-300 px-2 py-1 hover:bg-stone-100 dark:border-stone-600 dark:hover:bg-stone-800">
+        <button
+          type="button"
+          onClick={onCancel}
+          className="rounded-md border border-border bg-surface px-3 py-1 text-text hover:bg-surface-raised cursor-pointer transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring"
+        >
           Cancel
         </button>
       </div>
@@ -132,11 +141,11 @@ function TextEditor({ items, jobId, onRegenerate, busy }: { items: WritingText[]
   const addedClaims = (item.validation.violations ?? []).filter((v) => v.rule === 'edit_adds_claim')
   const otherViolations = (item.validation.violations ?? []).filter((v) => v.rule !== 'edit_adds_claim')
   return (
-    <div className="space-y-2 rounded-lg border border-stone-200 p-3 dark:border-stone-800" data-testid="writing-card" data-job={jobId}>
-      <div className="flex flex-wrap items-center gap-2 text-xs text-stone-500">
+    <div className="space-y-2.5 rounded-xl border border-border bg-surface p-4 text-text shadow-xs" data-testid="writing-card" data-job={jobId}>
+      <div className="flex flex-wrap items-center gap-2 text-xs text-text-muted">
         <ValidatorBadge item={item} />
         <QualityBadge item={item} />
-        <span>
+        <span className="font-mono">
           {wordCount(draft)} words{limit ? ` (target ${limit})` : ''}
         </span>
         {items.length > 1 ? (
@@ -145,7 +154,7 @@ function TextEditor({ items, jobId, onRegenerate, busy }: { items: WritingText[]
             <select
               value={item.id ?? ''}
               onChange={(event) => setSelected(Number(event.target.value))}
-              className="rounded border border-stone-300 bg-white px-1 py-0.5 dark:border-stone-600 dark:bg-stone-800"
+              className="rounded border border-border bg-surface px-1.5 py-0.5 text-xs text-text focus:ring-2 focus:ring-focus-ring"
               aria-label="Version"
             >
               {items.map((candidate) => (
@@ -158,30 +167,30 @@ function TextEditor({ items, jobId, onRegenerate, busy }: { items: WritingText[]
             </select>
           </label>
         ) : (
-          <span>v{item.version}</span>
+          <span className="font-mono">v{item.version}</span>
         )}
       </div>
-      <div className="text-xs text-stone-500">
+      <div className="text-xs text-text-muted font-mono">
         <StageCosts item={item} />
       </div>
       {isOutline(item) ? (
-        <p role="alert" className="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100">
+        <p role="alert" className="rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-xs text-on-warning-soft font-medium">
           {item.source === 'template'
             ? 'This is an older automatic text, shown as a facts outline. It is not a cover letter and cannot be exported.'
             : `No letter was produced: ${item.message.split('no letter was produced: ')[1]?.split('; ')[0] ?? item.message}. Below is a facts outline for this job, not a cover letter; regenerate to try again.`}
         </p>
       ) : null}
-      {item.question ? <p className="text-xs italic text-stone-500">Q: {item.question}</p> : null}
+      {item.question ? <p className="text-xs italic text-text-muted">Q: {item.question}</p> : null}
       <textarea
         aria-label={item.kind === 'cover_letter' ? 'Cover letter text' : 'Answer text'}
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
         rows={item.kind === 'cover_letter' ? 14 : 7}
         disabled={item.source === 'refusal' || isOutline(item)}
-        className="block w-full resize-y rounded border border-stone-300 bg-white px-2 py-1.5 text-sm leading-relaxed dark:border-stone-600 dark:bg-stone-800"
+        className="block w-full resize-y rounded-md border border-border bg-surface p-2.5 text-sm leading-relaxed text-text focus:ring-2 focus:ring-focus-ring focus:outline-none"
       />
       {warnings.length > 0 ? (
-        <ul aria-label="Language warnings" className="list-disc space-y-0.5 pl-5 text-xs text-amber-800 dark:text-amber-200">
+        <ul aria-label="Language warnings" className="list-disc space-y-0.5 pl-5 text-xs text-warning font-medium">
           {warnings.slice(0, 8).map((warning, index) => (
             <li key={index}>
               {warning.rule.replace(/_/g, ' ')}
@@ -191,13 +200,13 @@ function TextEditor({ items, jobId, onRegenerate, busy }: { items: WritingText[]
         </ul>
       ) : null}
       {addedClaims.length > 0 ? (
-        <p className="text-xs text-amber-800 dark:text-amber-200">
+        <p className="text-xs text-warning font-medium">
           Your edit adds numbers or technologies that are not in the cited facts: {addedClaims.map((v) => v.offending).join(', ')}. Check they are
           true and on your resume.
         </p>
       ) : null}
       {otherViolations.length > 0 ? (
-        <ul aria-label="Copy and validator warnings" className="list-disc space-y-0.5 pl-5 text-xs text-amber-800 dark:text-amber-200">
+        <ul aria-label="Copy and validator warnings" className="list-disc space-y-0.5 pl-5 text-xs text-warning font-medium">
           {otherViolations.slice(0, 8).map((violation, index) => (
             <li key={index}>
               {violation.rule.replace(/_/g, ' ')}: {violation.offending}
@@ -205,9 +214,13 @@ function TextEditor({ items, jobId, onRegenerate, busy }: { items: WritingText[]
           ))}
         </ul>
       ) : null}
-      {item.message ? <p className="text-xs text-stone-500">{item.message}</p> : null}
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        <button type="button" onClick={() => void copy()} className="rounded border border-stone-300 px-2 py-1 hover:bg-stone-100 dark:border-stone-600 dark:hover:bg-stone-800">
+      {item.message ? <p className="text-xs text-text-muted">{item.message}</p> : null}
+      <div className="flex flex-wrap items-center gap-2 text-xs pt-1 border-t border-border-subtle">
+        <button
+          type="button"
+          onClick={() => void copy()}
+          className="rounded-md border border-border bg-surface px-2.5 py-1 text-text hover:bg-surface-raised cursor-pointer transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring"
+        >
           Copy
         </button>
         <button
@@ -226,7 +239,7 @@ function TextEditor({ items, jobId, onRegenerate, busy }: { items: WritingText[]
               },
             )
           }}
-          className="rounded border border-stone-300 px-2 py-1 hover:bg-stone-100 disabled:opacity-50 dark:border-stone-600 dark:hover:bg-stone-800"
+          className="rounded-md border border-border bg-surface px-2.5 py-1 font-medium text-text hover:bg-surface-raised disabled:opacity-50 cursor-pointer transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring"
         >
           {saveEdit.isPending ? 'Saving…' : 'Save my edit'}
         </button>
@@ -237,7 +250,7 @@ function TextEditor({ items, jobId, onRegenerate, busy }: { items: WritingText[]
             onClick={() => {
               if (item.id !== null) useVersion.mutate({ textId: item.id })
             }}
-            className="rounded border border-stone-300 px-2 py-1 hover:bg-stone-100 disabled:opacity-50 dark:border-stone-600 dark:hover:bg-stone-800"
+            className="rounded-md border border-border bg-surface px-2.5 py-1 text-text hover:bg-surface-raised disabled:opacity-50 cursor-pointer transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring"
           >
             Use this version for export
           </button>
@@ -246,21 +259,21 @@ function TextEditor({ items, jobId, onRegenerate, busy }: { items: WritingText[]
           type="button"
           disabled={busy}
           onClick={() => setConfirming(true)}
-          className="rounded border border-stone-300 px-2 py-1 hover:bg-stone-100 disabled:opacity-50 dark:border-stone-600 dark:hover:bg-stone-800"
+          className="rounded-md border border-border bg-surface px-2.5 py-1 text-text hover:bg-surface-raised disabled:opacity-50 cursor-pointer transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring"
         >
           Regenerate…
         </button>
         {item.kind === 'cover_letter' && item.id !== null && !isOutline(item) ? (
           <>
-            <a className="text-brand-700 underline dark:text-brand-100" href={`/api/writing/${item.id}/export?format=txt`} download>
+            <a className="font-semibold text-accent underline" href={`/api/writing/${item.id}/export?format=txt`} download>
               .txt
             </a>
-            <a className="text-brand-700 underline dark:text-brand-100" href={`/api/writing/${item.id}/export?format=pdf`} download>
+            <a className="font-semibold text-accent underline" href={`/api/writing/${item.id}/export?format=pdf`} download>
               .pdf
             </a>
           </>
         ) : null}
-        {dirty ? <span className="text-amber-700 dark:text-amber-300">unsaved changes: export uses the saved version</span> : null}
+        {dirty ? <span className="text-warning font-medium">unsaved changes: export uses the saved version</span> : null}
       </div>
       {confirming ? (
         <ConfirmRun
@@ -302,24 +315,29 @@ export function WritingSection({ job }: { job: JobDetail }) {
     answer.mutate({ jobId: job.id, question: text, regenerate }, { onError: (error) => notify(`Could not answer: ${error.message}`, 'error') })
 
   return (
-    <section aria-label="Cover letter and answers" className="rounded-lg border border-stone-200 px-4 py-3 dark:border-stone-800">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-stone-500">Cover letter &amp; answers</h3>
-      <p className="mt-1 text-xs text-stone-500">
+    <section aria-label="Cover letter and answers" className="rounded-xl border border-border bg-surface-raised/30 p-4 text-text shadow-xs">
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-text-muted">Cover letter &amp; answers</h3>
+      <p className="mt-1 text-xs text-text-muted">
         Uses only your ticked facts and this posting. A letter is planned, written and edited in separate calls (about three), each counted against the
         interactive limit; nothing runs until you confirm the estimate.
       </p>
-      <div className="mt-2 space-y-3">
+      <div className="mt-3 space-y-3">
         {letters.length > 0 ? (
           <TextEditor items={letters} jobId={job.id} busy={cover.isPending} onRegenerate={() => makeLetter(true)} />
         ) : confirmFirst ? (
           <ConfirmRun jobId={job.id} kind="cover_letter" label="Write the letter" busy={cover.isPending} onConfirm={() => makeLetter(false)} onCancel={() => setConfirmFirst(false)} />
         ) : (
-          <button type="button" disabled={cover.isPending} onClick={() => setConfirmFirst(true)} className="rounded-md bg-brand-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-800 disabled:opacity-60">
+          <button
+            type="button"
+            disabled={cover.isPending}
+            onClick={() => setConfirmFirst(true)}
+            className="rounded-md bg-accent px-3 py-1.5 text-sm font-semibold text-on-accent hover:opacity-90 disabled:opacity-50 cursor-pointer transition-colors shadow-xs focus-visible:ring-2 focus-visible:ring-focus-ring"
+          >
             {cover.isPending ? 'Writing…' : 'Cover letter'}
           </button>
         )}
         <div>
-          <label className="block text-xs text-stone-500" htmlFor={`question-${job.id}`}>
+          <label className="block text-xs font-medium text-text-muted" htmlFor={`question-${job.id}`}>
             Answer a question (paste the application question)
           </label>
           <textarea
@@ -329,40 +347,42 @@ export function WritingSection({ job }: { job: JobDetail }) {
             rows={3}
             maxLength={1200}
             placeholder="Why do you want to work here? (max 100 words)"
-            className="mt-1 block w-full resize-y rounded border border-stone-300 bg-white px-2 py-1 text-sm dark:border-stone-600 dark:bg-stone-800"
+            className="mt-1 block w-full resize-y rounded-md border border-border bg-surface p-2 text-sm text-text focus:ring-2 focus:ring-focus-ring focus:outline-none"
           />
-          <button
-            type="button"
-            disabled={answer.isPending || question.trim().length < 5}
-            onClick={() => ask(question.trim(), false)}
-            className="mt-1.5 rounded-md border border-stone-300 px-3 py-1.5 text-sm font-medium hover:bg-stone-100 disabled:opacity-50 dark:border-stone-600 dark:hover:bg-stone-800"
-          >
-            {answer.isPending ? 'Answering…' : 'Answer'}
-          </button>
-          <button
-            type="button"
-            disabled={knockouts.isPending || question.trim().length < 5}
-            onClick={() =>
-              knockouts.mutate(
-                { jobId: job.id, questions: question.split(/\n+/).map((line) => line.trim()).filter(Boolean) },
-                { onError: (error) => notify(`Could not check: ${error.message}`, 'error') },
-              )
-            }
-            className="ml-2 mt-1.5 rounded-md border border-stone-300 px-3 py-1.5 text-sm font-medium hover:bg-stone-100 disabled:opacity-50 dark:border-stone-600 dark:hover:bg-stone-800"
-          >
-            {knockouts.isPending ? 'Checking…' : 'Check for knock-outs'}
-          </button>
-          <p className="mt-1 text-xs text-stone-500">
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={answer.isPending || question.trim().length < 5}
+              onClick={() => ask(question.trim(), false)}
+              className="rounded-md border border-border bg-surface px-3 py-1.5 text-sm font-medium text-text hover:bg-surface-raised disabled:opacity-50 cursor-pointer transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring"
+            >
+              {answer.isPending ? 'Answering…' : 'Answer'}
+            </button>
+            <button
+              type="button"
+              disabled={knockouts.isPending || question.trim().length < 5}
+              onClick={() =>
+                knockouts.mutate(
+                  { jobId: job.id, questions: question.split(/\n+/).map((line) => line.trim()).filter(Boolean) },
+                  { onError: (error) => notify(`Could not check: ${error.message}`, 'error') },
+                )
+              }
+              className="rounded-md border border-border bg-surface px-3 py-1.5 text-sm font-medium text-text hover:bg-surface-raised disabled:opacity-50 cursor-pointer transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring"
+            >
+              {knockouts.isPending ? 'Checking…' : 'Check for knock-outs'}
+            </button>
+          </div>
+          <p className="mt-1.5 text-xs text-text-muted">
             Knock-out check: no model, one question per line. Compares with data/profile/application_answers.yaml; a blank value means “needs your
             confirmation”. Legal, demographic, visa, salary and disability questions are never drafted.
           </p>
           {knockouts.data ? (
             knockouts.data.length === 0 ? (
-              <p className="mt-2 text-xs text-stone-500">No eligibility screens detected in those lines.</p>
+              <p className="mt-2 text-xs text-text-muted">No eligibility screens detected in those lines.</p>
             ) : (
               <ul aria-label="Knock-out results" className="mt-2 space-y-1.5">
                 {knockouts.data.map((item, index) => (
-                  <li key={index} className="rounded border border-stone-200 px-2 py-1.5 text-xs dark:border-stone-700">
+                  <li key={index} className="rounded-lg border border-border bg-surface p-2.5 text-xs">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Chip tone={item.risk === 'possible_knockout' ? 'warn' : item.risk === 'ok_by_your_value' ? 'brand' : 'neutral'}>
                         {item.risk === 'possible_knockout'
@@ -371,11 +391,11 @@ export function WritingSection({ job }: { job: JobDetail }) {
                             ? 'meets your value'
                             : 'needs your confirmation'}
                       </Chip>
-                      <span className="text-stone-500">{item.kind.replace('_', ' ')}</span>
-                      {item.your_value !== null ? <span>your value: {String(item.your_value)}</span> : null}
+                      <span className="text-text-muted">{item.kind.replace('_', ' ')}</span>
+                      {item.your_value !== null ? <span className="font-mono text-text">your value: {String(item.your_value)}</span> : null}
                     </div>
-                    <p className="mt-1 break-words text-stone-600 dark:text-stone-300">{item.note}</p>
-                    <p className="mt-0.5 break-words italic text-stone-500">Q: {item.question}</p>
+                    <p className="mt-1 break-words text-text">{item.note}</p>
+                    <p className="mt-0.5 break-words italic text-text-muted">Q: {item.question}</p>
                   </li>
                 ))}
               </ul>

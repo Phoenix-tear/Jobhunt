@@ -82,6 +82,8 @@ def row_to_item(row: sqlite3.Row, config: Config, current_profile_hash: str | No
         "application_id": row["application_id"], "application_stage": row["application_stage"],
         "parent_resume_id": row["parent_resume_id"], "stale_profile": stale,
         "tailoring_strength": strength.tailoring_strength(_loads(row["change_summary_json"], None), config.tailoring),
+        "model_failure": (explain_model_failure(row["message"] or "", row["model"] or "")
+                          if (row["advice_source"] or "deterministic") != "gemini" else None),
     }
 
 
@@ -162,7 +164,60 @@ def resume_detail(connection: sqlite3.Connection, config: Config, resume_id: int
         "pdf_path": row["pdf_path"], "download_name": download_filename(row["resume_number"], row["company_name"], row["job_title"]),
         "how_made": how_made(row), "profile_hash_recorded": row["profile_hash"] is not None,
     })
+    plan = _loads(row["plan_json"], {})
+    plan = plan if isinstance(plan, dict) else {}
+    item["engine"] = str(plan.get("engine") or "classic")
+    item["dynamic"] = plan.get("dynamic") if isinstance(plan.get("dynamic"), dict) else None
     return item
+
+
+_HTTP_CODE = re.compile(r"HTTP (\d{3})")
+
+
+def explain_model_failure(message: str, model: str = "") -> dict[str, str] | None:
+    """Why the model's advice was not used, from the note stored with the resume. None when nothing failed.
+
+    Returns `{code, text}`; `code` is one of billing, quota, invalid_key, no_permission, model_not_found, timeout,
+    network, bad_json, blocked, bad_request, empty_plan, budget. The text names the model and says what to do."""
+    text = (message or "").strip()
+    lowered = text.lower()
+    name = model or (re.search(r"(gemini-[\w.\-]+|claude-[\w.\-]+)", text) or [None, ""])[1] or "the model"
+    if lowered.startswith("budget") or "interactive limit" in lowered or " cap" in lowered:
+        return {"code": "budget", "text": f"Not sent to {name}: {text.split(';')[0][:160]}."}
+    if "failed (" not in lowered and "returned invalid json" not in lowered and "no model answer" not in lowered:
+        return None
+    status = int(m.group(1)) if (m := _HTTP_CODE.search(text)) else None
+    if (
+        status == 402
+        or "prepayment" in lowered
+        or ("credits" in lowered and "depleted" in lowered)
+        or "outstanding balance" in lowered
+        or "billing account" in lowered
+        or "aistudio.google.com/billing" in lowered
+    ):
+        return {"code": "billing", "text": f"{name} refused the request: credits must be added in Google AI Studio "
+                                           f"or Cloud billing (HTTP {status or 402}). The key and model name are fine."}
+    if status == 429 or "rate limited" in lowered or "quota" in lowered:
+        return {"code": "quota", "text": f"{name} is over its rate or daily quota (HTTP 429). Wait a few minutes or until tomorrow, then retry."}
+    if status == 401 or "api key not valid" in lowered:
+        return {"code": "invalid_key", "text": f"Google rejected the Gemini key while calling {name}. Replace it in Settings > Gemini."}
+    if status == 403:
+        return {"code": "no_permission", "text": f"The key is not allowed to use {name} (HTTP 403). Check its restrictions in Google AI Studio."}
+    if status == 404:
+        return {"code": "model_not_found", "text": f"The model name {name} does not exist for your key (HTTP 404). Choose another model in Settings."}
+    if status is not None and 400 <= status < 500:
+        return {"code": "bad_request", "text": f"{name} rejected the request as invalid (HTTP {status})."}
+    if "timeout" in lowered:
+        return {"code": "timeout", "text": f"{name} did not answer in time. Retry in a moment."}
+    if "network error" in lowered:
+        return {"code": "network", "text": "Could not reach Gemini (network problem). Check the connection and retry."}
+    if "invalid json" in lowered:
+        return {"code": "bad_json", "text": f"{name} answered, but not in the JSON format the plan needs. Retrying often works."}
+    if "blocked" in lowered:
+        return {"code": "blocked", "text": f"{name} blocked the prompt (safety filter). The free deterministic path was used."}
+    if status is not None and status >= 500:
+        return {"code": "server", "text": f"Google's servers had a problem (HTTP {status}). Retry later."}
+    return {"code": "empty_plan", "text": f"{name} answered, but its plan did not match your approved facts, so it was ignored."}
 
 
 def how_made(row: sqlite3.Row) -> str:
@@ -170,14 +225,13 @@ def how_made(row: sqlite3.Row) -> str:
     if (row["advice_source"] or "deterministic") == "gemini":
         text = f"Gemini advised ({row['model']}, ${float(row['cost_usd'] or 0):.3f})"
     else:
-        reason = (row["message"] or "").lower()
-        if "budget" in reason or "interactive limit" in reason or "cap" in reason:
-            why = "over budget"
+        failure = explain_model_failure(row["message"] or "", row["model"] or "")
+        if failure is not None:
+            text = f"deterministic path (no model; reason: {failure['code']}). {failure['text']}"
         elif row["status"] == "fallback" or (row["model"] and row["status"] != "ok"):
-            why = "model failed or its plan was rejected"
+            text = "deterministic path (no model; reason: model failed or its plan was rejected). No details were recorded."
         else:
-            why = "user chose"
-        text = f"deterministic path (no model; reason: {why})"
+            text = "deterministic path (no model; reason: user chose)"
     return text + ". The resume text is never written by the model: it only picks from your own approved text."
 
 

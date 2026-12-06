@@ -4,13 +4,13 @@ import type { CompanyRule } from '../api/types'
 import { useToast } from './Toast'
 import { ErrorState, Spinner } from './ui'
 
-const button = 'rounded-md border border-stone-300 px-2.5 py-1 text-xs font-medium hover:bg-stone-100 disabled:opacity-50 dark:border-stone-600 dark:hover:bg-stone-800'
+const button = 'rounded-md border border-border bg-surface px-2.5 py-1 text-xs font-medium text-text hover:bg-surface-raised cursor-pointer disabled:opacity-50 transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring'
 
 function List({ label, values }: { label: string; values: string[] }) {
   if (values.length === 0) return null
   return (
-    <p>
-      <span className="text-stone-500">{label}:</span> {values.join(', ')}
+    <p className="mt-0.5">
+      <span className="text-text-muted font-medium">{label}:</span> <span className="text-text">{values.join(', ')}</span>
     </p>
   )
 }
@@ -32,34 +32,34 @@ export function CompanyRulesSection() {
       onError: (error) => notify(`Could not remove it: ${error.message}`, 'error'),
     })
   return (
-    <section aria-label="Company rules" className="rounded-lg border border-stone-200 bg-white px-4 py-3 text-sm dark:border-stone-800 dark:bg-stone-900">
-      <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-stone-500">Company grade rules</h2>
-      <p className="mb-2 text-xs text-stone-600 dark:text-stone-300">
+    <section aria-label="Company rules" className="min-w-0 break-words rounded-xl border border-border bg-surface p-4 text-sm text-text shadow-xs">
+      <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-text-muted">Company grade rules</h2>
+      <p className="mb-3 text-xs text-text-muted">
         Employers that hire by grade. A denied title or grade code excludes the job; a company with allow rules where none match is at best “maybe”. Edit{' '}
-        <code>{rules.data.path}</code> by hand, or use Not applying → “Ineligible: grade / level” → “Remember for this company”. Changes apply at the next relevance
+        <code className="font-mono bg-surface-raised px-1 py-0.5 rounded border border-border">{rules.data.path}</code> by hand, or use Not applying → “Ineligible: grade / level” → “Remember for this company”. Changes apply at the next relevance
         run.
       </p>
       {rules.data.rules.length === 0 ? (
-        <p className="text-xs text-stone-500">No company rules.</p>
+        <p className="text-xs text-text-muted">No company rules configured.</p>
       ) : (
-        <ul className="space-y-2" aria-label="Rules">
+        <ul className="space-y-2.5" aria-label="Rules">
           {rules.data.rules.map((rule) => (
-            <li key={rule.index} className="rounded border border-stone-200 p-2 text-xs dark:border-stone-700" data-company-rule={rule.company}>
-              <p className="font-medium">{rule.company}</p>
+            <li key={rule.index} className="rounded-lg border border-border bg-surface-raised/30 p-3 text-xs" data-company-rule={rule.company}>
+              <p className="font-bold text-text text-sm">{rule.company}</p>
               <List label="Also matches" values={rule.aliases} />
               <List label="Open titles / roles" values={rule.allow_title_patterns} />
               <List label="Open grade codes" values={rule.allow_level_codes} />
               <List label="Denied titles" values={rule.deny_title_patterns} />
               <List label="Denied grade codes" values={rule.deny_level_codes} />
               <List label="Denied phrases in the posting" values={rule.deny_text_patterns} />
-              {rule.note ? <p className="italic text-stone-500">{rule.note}</p> : null}
-              <div className="mt-1.5 flex items-center gap-2">
+              {rule.note ? <p className="italic text-text-muted mt-1">{rule.note}</p> : null}
+              <div className="mt-2 flex items-center gap-2 border-t border-border-subtle pt-2">
                 {confirming === rule.index ? (
                   <>
-                    <span>
+                    <span className="text-text-muted">
                       Remove {rule.entry_indexes.length > 1 ? 'the first entry' : 'this entry'} from the file?
                     </span>
-                    <button type="button" className={button} disabled={remove.isPending} onClick={() => doRemove(rule)}>
+                    <button type="button" className="rounded-md bg-danger text-on-danger px-2.5 py-1 text-xs font-semibold hover:opacity-90 cursor-pointer" disabled={remove.isPending} onClick={() => doRemove(rule)}>
                       Yes, remove
                     </button>
                     <button type="button" className={button} onClick={() => setConfirming(null)}>
