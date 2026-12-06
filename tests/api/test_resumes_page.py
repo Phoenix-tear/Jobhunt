@@ -288,7 +288,10 @@ def test_list_filters_and_estimate(tailor_client: TestClient, tailored_job: tupl
                    "estimated_usd) VALUES ('x', date('now'), 'gemini-3.8-flash', 'tailor', 1, 1, 1, 1, 0)")
     blocked = tailor_client.get(f"/api/jobs/{job}/tailor-estimate").json()
     assert blocked["blocked"] is True and "interactive limit reached today" in blocked["message"]
-    assert "resets 05:30 IST" in blocked["message"] and blocked["estimated_usd"] == 0.0
+    from jobhunt.matching.budget import daily_reset_note
+
+    expected_note = daily_reset_note(tailor_client.app.state.config.effective_timezone)
+    assert expected_note in blocked["message"] and blocked["estimated_usd"] == 0.0
 
 
 def test_csv_export_is_spreadsheet_safe(tailor_client: TestClient, tailored_job: tuple[int, int]) -> None:

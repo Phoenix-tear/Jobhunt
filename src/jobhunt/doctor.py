@@ -484,16 +484,18 @@ class SystemDoctor:
             )
 
     def check_timezone(self) -> DoctorCheck:
-        tz_name = self.config.schedule.timezone or "UTC"
+        from jobhunt.schedule.definitions import detect_local_timezone, resolved_timezone, zone
+
+        tz_name = resolved_timezone(self.config)
+        detected = detect_local_timezone()
         try:
-            from jobhunt.schedule.definitions import zone
             tz = zone(tz_name)
             now = utc_now().astimezone(tz)
             return DoctorCheck(
                 id="timezone",
                 name="Time Zone & Clock",
                 status="pass",
-                message=f"Configured timezone: {tz_name} (local time: {now.strftime('%Y-%m-%d %H:%M:%S %Z')})",
+                message=f"Configured timezone: {tz_name} (detected: {detected}; local time: {now.strftime('%Y-%m-%d %H:%M:%S %Z')})",
             )
         except Exception as exc:
             return DoctorCheck(
@@ -501,7 +503,7 @@ class SystemDoctor:
                 name="Time Zone & Clock",
                 status="warn",
                 message=f"Invalid timezone '{tz_name}': {exc}",
-                hint="Install 'tzdata' (pip install tzdata) or set schedule.timezone in config.yaml to UTC / IST",
+                hint="Install 'tzdata' (pip install tzdata) or set user.timezone in settings to a valid IANA zone or 'auto'",
             )
 
     def check_gmail(self) -> DoctorCheck:

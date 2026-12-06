@@ -819,7 +819,7 @@ def _command_score(arguments: argparse.Namespace, config: Config) -> int:
     from jobhunt.matching.scoring import run_score
 
     connection = open_database(config)
-    ledger = UsageLedger(connection, config.pricing)
+    ledger = UsageLedger(connection, config.pricing, timezone_name=config.effective_timezone)
     guard = BudgetGuard(ledger, config.budget)
 
     if arguments.submit_batch or arguments.collect_batch:
@@ -898,7 +898,7 @@ def _command_usage(arguments: argparse.Namespace, config: Config) -> int:
     from jobhunt.matching.budget import UsageLedger
 
     connection = open_database(config)
-    summary = UsageLedger(connection, config.pricing).summary()
+    summary = UsageLedger(connection, config.pricing, timezone_name=config.effective_timezone).summary()
     models = connection.execute(
         """SELECT model, purpose, SUM(calls) AS calls, SUM(items) AS items, SUM(input_tokens) AS tin,
                   SUM(output_tokens) AS tout, SUM(estimated_usd) AS usd
@@ -1012,7 +1012,7 @@ def _command_triage(arguments: argparse.Namespace, config: Config) -> int:
     from jobhunt.matching.triage_run import run_daily
 
     connection = open_database(config)
-    ledger = UsageLedger(connection, config.pricing)
+    ledger = UsageLedger(connection, config.pricing, timezone_name=config.effective_timezone)
     guard = BudgetGuard(ledger, config.budget)
     client = _triage_client(config)
     try:
@@ -1052,7 +1052,7 @@ def _command_triage_backfill(arguments: argparse.Namespace, config: Config) -> i
         print("triage-backfill needs GEMINI_API_KEY in .env")
         return 2
     connection = open_database(config)
-    ledger = UsageLedger(connection, config.pricing)
+    ledger = UsageLedger(connection, config.pricing, timezone_name=config.effective_timezone)
     guard = BudgetGuard(ledger, config.budget)
     try:
         run = run_backfill(connection, config, client, ledger, guard, max_calls=arguments.max_calls, max_usd=arguments.max_usd)
@@ -1113,7 +1113,7 @@ def _command_embed(arguments: argparse.Namespace, config: Config) -> int:
         print("embeddings disabled (provider: none)")
         connection.close()
         return 0
-    ledger = UsageLedger(connection, config.pricing)
+    ledger = UsageLedger(connection, config.pricing, timezone_name=config.effective_timezone)
     guard = BudgetGuard(ledger, config.budget)
     try:
         if config.embedding.provider in ("local", "ollama"):

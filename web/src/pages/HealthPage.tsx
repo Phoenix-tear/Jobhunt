@@ -121,7 +121,7 @@ function MatchingSection({ matching }: { matching: NonNullable<Health['matching'
       <ul className="grid gap-4 md:grid-cols-2">
         <UsageBar label="AI spend this month" used={usage.usd_month} cap={usage.monthly_usd_cap} format={(value) => `$${value.toFixed(2)}`} />
         <UsageBar label="Pipeline AI calls today (score, classify)" used={usage.calls_today} cap={usage.daily_call_cap} format={(value) => value.toLocaleString()} />
-        <UsageBar label="Interactive AI calls today (tailor, letters, answers; resets 05:30 IST)" used={usage.interactive_calls_today ?? 0} cap={usage.interactive_call_cap ?? 40} format={(value) => value.toLocaleString()} />
+        <UsageBar label={`Interactive AI calls today (tailor, letters, answers; ${usage.reset_note || 'resets 05:30 IST'})`} used={usage.interactive_calls_today ?? 0} cap={usage.interactive_call_cap ?? 40} format={(value) => value.toLocaleString()} />
         <UsageBar label="Embeddings today" used={usage.embedded_texts_today} cap={usage.daily_embedding_cap} format={(value) => value.toLocaleString()} />
         <UsageBar
           label={`Embedding coverage (${matching.embedded.toLocaleString()} of ${matching.embeddable.toLocaleString()} jobs)`}

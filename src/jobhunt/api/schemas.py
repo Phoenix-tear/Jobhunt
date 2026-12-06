@@ -410,6 +410,8 @@ class LlmUsage(BaseModel):
     monthly_usd_cap: float
     embedded_texts_today: int
     daily_embedding_cap: int
+    timezone: str | None = None
+    reset_note: str | None = None
 
 
 class LocalStage(BaseModel):

@@ -15,6 +15,7 @@ migrations_dir: migrations
 # ---------------------------------------------------------------------------
 user:
   home_country: IN
+  timezone: auto          # auto = machine local timezone (fallback UTC); set any IANA zone in Settings or Setup Wizard
 
 # ---------------------------------------------------------------------------
 # What I am looking for. No location filtering happens at ingest: country and
@@ -436,8 +437,8 @@ tailoring:
 # `schedule-remove`. Times are local to `timezone`. Tasks only run while you are logged on, catch up after a missed
 # start, stop after `execution_limit_hours`, and the heavy ones (ingest, match, discover) do not start on battery.
 schedule:
-  timezone: Asia/Kolkata
-  ingest_times: ["06:30", "19:00"]     # after the Gemini daily cap resets (05:30 IST)
+  timezone: auto                       # auto = machine local timezone (fallback UTC), or set an explicit IANA zone
+  ingest_times: ["06:30", "19:00"]     # after the Gemini 00:00 UTC daily reset (e.g. 05:30 IST)
   ollama_ensure_time: "06:40"
   match_time: "06:45"
   email_every_hours: 4

@@ -346,7 +346,9 @@ def test_no_model_or_no_budget_gives_an_outline_with_the_reason(connection, vcfg
     client = Scripted([plan_answer(bases)])
     blocked = service_for(connection, vcfg, bases, client, budget=exhausted).cover_letter(make_job(connection, DESCRIPTION + " "))
     assert blocked.source == "outline" and client.calls == 0
-    assert "interactive limit reached today (0/0)" in blocked.message and "resets 05:30 IST" in blocked.message
+    from jobhunt.matching.budget import daily_reset_note
+
+    assert "interactive limit reached today (0/0)" in blocked.message and daily_reset_note() in blocked.message
 
 
 def test_a_model_refusal_is_shown_as_the_reason(connection, vcfg, bases) -> None:  # noqa: ANN001, F811

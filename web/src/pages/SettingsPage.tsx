@@ -55,6 +55,7 @@ export function SettingsPage() {
   const [scheduleData, setScheduleData] = useState<any>(null)
   const [ingestTimes, setIngestTimes] = useState('')
   const [matchTime, setMatchTime] = useState('')
+  const [scheduleTimezone, setScheduleTimezone] = useState('auto')
 
   // 9. Gmail state
   const [gmailStatus, setGmailStatus] = useState<any>(null)
@@ -121,6 +122,7 @@ export function SettingsPage() {
         setScheduleData(res)
         setIngestTimes((res.ingest_times || []).join(', '))
         setMatchTime(res.match_time || '')
+        setScheduleTimezone(res.configured_timezone || res.timezone || 'auto')
       })
       .catch(() => {})
 
@@ -162,6 +164,7 @@ export function SettingsPage() {
         body: JSON.stringify({
           ingest_times: ingestTimes.split(/[,\s]+/).filter(Boolean),
           match_time: matchTime.trim(),
+          timezone: scheduleTimezone,
         }),
       })
       setMessage({ text: 'Schedule saved. Run `jobhunt schedule-install` again to apply it to the system scheduler.', tone: 'ok' })
@@ -684,10 +687,43 @@ export function SettingsPage() {
                       onChange={(e) => setMatchTime(e.target.value)}
                     />
                   </label>
-                  <p>
-                    <strong className="text-text font-semibold">Timezone: </strong>
-                    <span className="text-text-muted">{scheduleData.timezone}</span>
-                  </p>
+                  <label className="block">
+                    <span className="font-semibold">Timezone</span>
+                    <p className="text-[11px] text-text-muted mt-0.5">
+                      Detected machine timezone: <code className="font-mono text-text">{scheduleData.detected_timezone || scheduleData.timezone}</code>
+                      {scheduleData.daily_reset_note ? ` · ${scheduleData.daily_reset_note}` : ''}
+                    </p>
+                    <select
+                      aria-label="Timezone"
+                      className="mt-1 w-full p-1.5 border border-border rounded-md bg-surface text-text font-mono"
+                      value={scheduleTimezone}
+                      onChange={(e) => setScheduleTimezone(e.target.value)}
+                    >
+                      {(scheduleData.available_timezones || [
+                        'auto',
+                        'Asia/Kolkata',
+                        'America/New_York',
+                        'America/Chicago',
+                        'America/Los_Angeles',
+                        'Europe/London',
+                        'Europe/Berlin',
+                        'Asia/Singapore',
+                        'Asia/Tokyo',
+                        'UTC',
+                      ]).map((tz: string) => (
+                        <option key={tz} value={tz}>
+                          {tz === 'auto'
+                            ? `Auto-detect (${scheduleData.detected_timezone || scheduleData.timezone || 'UTC'})`
+                            : tz}
+                        </option>
+                      ))}
+                      {scheduleTimezone &&
+                        scheduleTimezone !== 'auto' &&
+                        !(scheduleData.available_timezones || []).includes(scheduleTimezone) && (
+                          <option value={scheduleTimezone}>{scheduleTimezone}</option>
+                        )}
+                    </select>
+                  </label>
                   <button
                     type="button"
                     onClick={handleSaveSchedule}

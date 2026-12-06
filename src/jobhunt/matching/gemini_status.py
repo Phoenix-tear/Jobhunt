@@ -209,11 +209,10 @@ def billing_probe_gate(
 
 def _format_local_date(iso_ts: str, config: Any | None) -> str:
     try:
+        from jobhunt.schedule.definitions import resolved_timezone, zone
+
         dt = parse_iso(iso_ts)
-        tz_name = getattr(getattr(config, "schedule", None), "timezone", None)
-        if tz_name:
-            from jobhunt.schedule.definitions import zone
-            dt = dt.astimezone(zone(tz_name))
+        dt = dt.astimezone(zone(resolved_timezone(config)))
         return dt.date().isoformat()
     except Exception:
         return iso_ts[:10]

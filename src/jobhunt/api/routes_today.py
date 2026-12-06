@@ -10,7 +10,7 @@ from jobhunt.api import today
 from jobhunt.api.database import ConfigDep, WriteDb
 from jobhunt.api.schemas import TodayView
 from jobhunt.db import transaction
-from jobhunt.schedule.definitions import zone
+from jobhunt.schedule.definitions import resolved_timezone, zone
 from jobhunt.timeutil import to_iso, utc_now
 
 router = APIRouter(prefix="/api", tags=["today"])
@@ -19,7 +19,7 @@ router = APIRouter(prefix="/api", tags=["today"])
 @router.get("/today", response_model=TodayView, summary="What to look at now (no model calls)")
 def get_today(db: WriteDb, config: ConfigDep, hide_caution: bool = False) -> TodayView:
     now = utc_now()
-    tz = zone(config.schedule.timezone)
+    tz = zone(resolved_timezone(config))
     day_start = now.astimezone(tz).replace(hour=0, minute=0, second=0, microsecond=0)
     try:
         with transaction(db):                       # the visit boundary is the only write

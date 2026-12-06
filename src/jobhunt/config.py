@@ -43,6 +43,7 @@ class UserSettings:
     """Facts about the person the matching layer works for."""
 
     home_country: str = "IN"   # ISO-2; "remote jobs open to me" means open to someone living here
+    timezone: str | None = None   # IANA timezone name or 'auto' (null/auto = detect local timezone, fall back to UTC)
 
 
 @dataclass(frozen=True)
@@ -224,7 +225,7 @@ class ScheduleSettings:
     """Daily automation through scheduler backends (`schedule-install`). Times are local to `timezone`."""
 
     backend: str = "windows_task_scheduler" if os.name == "nt" else "in_app"  # windows_task_scheduler, macos_launchd, in_app, none
-    timezone: str = "Asia/Kolkata"         # the Gemini daily cap resets at 00:00 UTC = 05:30 IST
+    timezone: str = "auto"                 # IANA timezone or 'auto' (machine local timezone, fallback UTC)
     task_prefix: str = "jobhunt-"          # `schedule-remove` only ever touches tasks with this prefix
     ingest_times: tuple[str, ...] = ("06:30", "19:00")   # ingest + relevance-run
     ollama_ensure_time: str = "06:40"
@@ -620,6 +621,13 @@ class Config:
     @property
     def backup_directory(self) -> Path:
         return self.database_file.parent / "backups"
+
+    @property
+    def effective_timezone(self) -> str:
+        """Resolved IANA timezone: `user.timezone` -> `schedule.timezone` -> local machine -> UTC."""
+        from jobhunt.schedule.definitions import resolved_timezone
+
+        return resolved_timezone(self)
 
     @property
     def migrations_directory(self) -> Path:

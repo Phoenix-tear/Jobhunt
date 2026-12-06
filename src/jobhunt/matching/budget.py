@@ -19,6 +19,7 @@ from datetime import date, datetime
 from typing import Any
 
 from jobhunt.config import BudgetSettings, PricingSettings
+from jobhunt.schedule.definitions import format_utc_reset_in_tz, resolved_timezone, zone
 from jobhunt.timeutil import Clock, to_iso, utc_now
 
 logger = logging.getLogger(__name__)
@@ -29,7 +30,14 @@ GENERATE_PURPOSES = ("classify", "score", "remote")
 # never use up the calls the nightly match needs. "write" is the purpose older rows were recorded with.
 INTERACTIVE_PURPOSES = ("tailor", "cover_letter", "answer", "write", "experiment")
 _INTERACTIVE_SQL = ",".join(f"'{name}'" for name in INTERACTIVE_PURPOSES)
-INTERACTIVE_RESET_NOTE = "resets 05:30 IST"
+
+
+def daily_reset_note(tz_name: str | None = None, *, on: datetime | None = None) -> str:
+    """Human-readable note for when the 00:00 UTC Gemini daily counter resets in `tz_name`."""
+    return f"resets {format_utc_reset_in_tz(tz_name, on=on)}"
+
+
+INTERACTIVE_RESET_NOTE = daily_reset_note()
 # LLM triage (the verdict judge) has its own counter: it never uses up the pipeline's or the clicks' calls.
 TRIAGE_PURPOSES = ("triage",)
 _NON_PIPELINE_SQL = ",".join(f"'{name}'" for name in (*INTERACTIVE_PURPOSES, *TRIAGE_PURPOSES))
@@ -101,11 +109,17 @@ class UsageLedger:
         *,
         clock: Clock = utc_now,
         purpose_override: str | None = None,
+        timezone_name: str | None = None,
     ) -> None:
         self._connection = connection
         self._pricing = pricing
         self._clock = clock
         self._purpose_override = purpose_override
+        self._timezone_name = timezone_name
+
+    @property
+    def reset_note(self) -> str:
+        return daily_reset_note(self._timezone_name, on=self._clock())
 
     def record(
         self, model: str, purpose: str, *, input_tokens: int, output_tokens: int = 0, price_factor: float = 1.0,
@@ -172,7 +186,7 @@ class BudgetGuard:
             if summary.interactive_calls_today >= self._settings.interactive_daily_calls:
                 return self._blocked(
                     f"interactive limit reached today ({summary.interactive_calls_today}/"
-                    f"{self._settings.interactive_daily_calls}), {INTERACTIVE_RESET_NOTE}")
+                    f"{self._settings.interactive_daily_calls}), {self._ledger.reset_note}")
         elif summary.generate_calls_today >= self._settings.daily_calls:
             return self._blocked(f"daily call cap reached ({summary.generate_calls_today}/{self._settings.daily_calls})")
         if summary.usd_month + estimated_usd > self._settings.monthly_usd:
@@ -188,7 +202,7 @@ class BudgetGuard:
         summary = self._ledger.summary()
         if enforce_daily and summary.triage_calls_today >= self._settings.triage_daily_calls:
             return self._blocked(f"triage limit reached today ({summary.triage_calls_today}/{self._settings.triage_daily_calls}), "
-                                 f"{INTERACTIVE_RESET_NOTE}")
+                                 f"{self._ledger.reset_note}")
         if summary.usd_month + estimated_usd > self._settings.monthly_usd:
             return self._blocked(
                 f"monthly spend cap would be exceeded (${summary.usd_month:.2f} + ${estimated_usd:.2f} "
@@ -292,7 +306,8 @@ def compute_budget_forecast(
     import math
     from datetime import timedelta
 
-    today = now.date()
+    tz = zone(resolved_timezone(config))
+    today = now.astimezone(tz).date()
     month_str = today.strftime("%Y-%m")
     try:
         row = connection.execute(

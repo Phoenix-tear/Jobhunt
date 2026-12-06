@@ -86,23 +86,235 @@ def build_task_specs(settings: ScheduleSettings) -> dict[str, TaskSpec]:
     return {spec.key: spec for spec in specs}
 
 
-# Windows has no IANA database unless the `tzdata` package is installed; these zones have no daylight saving.
-_FIXED_OFFSETS = {"Asia/Kolkata": 330, "Asia/Calcutta": 330, "UTC": 0, "Etc/UTC": 0}
+# Windows has no IANA database unless the `tzdata` package is installed; provide accurate built-in fallbacks
+# for fixed-offset and major DST zones so local detection and cross-timezone operations never crash on Windows.
+_FIXED_OFFSETS: dict[str, tuple[int, str]] = {
+    "Asia/Kolkata": (330, "IST"),
+    "Asia/Calcutta": (330, "IST"),
+    "UTC": (0, "UTC"),
+    "Etc/UTC": (0, "UTC"),
+    "GMT": (0, "GMT"),
+    "Etc/GMT": (0, "GMT"),
+    "Asia/Tokyo": (540, "JST"),
+    "Asia/Singapore": (480, "SGT"),
+}
+
+_WINDOWS_TO_IANA: dict[str, str] = {
+    "India Standard Time": "Asia/Kolkata",
+    "UTC": "UTC",
+    "Coordinated Universal Time": "UTC",
+    "GMT Standard Time": "Europe/London",
+    "Greenwich Standard Time": "UTC",
+    "W. Europe Standard Time": "Europe/Berlin",
+    "Central Europe Standard Time": "Europe/Berlin",
+    "Eastern Standard Time": "America/New_York",
+    "Eastern Daylight Time": "America/New_York",
+    "Central Standard Time": "America/Chicago",
+    "Central Daylight Time": "America/Chicago",
+    "Mountain Standard Time": "America/Denver",
+    "Mountain Daylight Time": "America/Denver",
+    "Pacific Standard Time": "America/Los_Angeles",
+    "Pacific Daylight Time": "America/Los_Angeles",
+    "Tokyo Standard Time": "Asia/Tokyo",
+    "Singapore Standard Time": "Asia/Singapore",
+}
+
+COMMON_TIMEZONES: tuple[str, ...] = (
+    "auto",
+    "Asia/Kolkata",
+    "America/New_York",
+    "America/Chicago",
+    "America/Denver",
+    "America/Los_Angeles",
+    "Europe/London",
+    "Europe/Berlin",
+    "Asia/Singapore",
+    "Asia/Tokyo",
+    "UTC",
+)
+
+
+def _nth_weekday(year: int, month: int, weekday: int, nth: int) -> int:
+    first_wd = datetime(year, month, 1).weekday()
+    return 1 + (weekday - first_wd) % 7 + (nth - 1) * 7
+
+
+def _last_sunday(year: int, month: int) -> int:
+    last_day = 31
+    d = datetime(year, month, last_day)
+    return last_day - (d.weekday() + 1) % 7
+
+
+class _RuleDstTz(tzinfo):
+    """Lightweight DST fallback tzinfo when Windows lacks `tzdata`."""
+
+    def __init__(self, key: str, std_minutes: int, std_abbr: str, dst_abbr: str, rule: str) -> None:
+        self._key = key
+        self._std = timedelta(minutes=std_minutes)
+        self._dst = timedelta(hours=1)
+        self._std_abbr = std_abbr
+        self._dst_abbr = dst_abbr
+        self._rule = rule  # "us" | "eu"
+
+    @property
+    def key(self) -> str:
+        return self._key
+
+    def _is_dst(self, dt: datetime | None) -> bool:
+        if dt is None:
+            return False
+        year = dt.year
+        if self._rule == "us":
+            # US DST: 2nd Sunday in March 02:00 local std -> 1st Sunday in November 02:00 local dst
+            mar_day = _nth_weekday(year, 3, 6, 2)
+            nov_day = _nth_weekday(year, 11, 6, 1)
+            start_utc = datetime(year, 3, mar_day, 2) - self._std
+            end_utc = datetime(year, 11, nov_day, 2) - (self._std + self._dst)
+        else:
+            # EU DST: last Sunday in March 01:00 UTC -> last Sunday in October 01:00 UTC
+            mar_day = _last_sunday(year, 3)
+            oct_day = _last_sunday(year, 10)
+            start_utc = datetime(year, 3, mar_day, 1, 0)
+            end_utc = datetime(year, 10, oct_day, 1, 0)
+        naive = dt.replace(tzinfo=None)
+        if dt.tzinfo is self or dt.tzinfo is None:
+            # Assume wall-clock for naive/self
+            return (start_utc + self._std) <= naive < (end_utc + self._std + self._dst)
+        utc_naive = dt.astimezone(timezone.utc).replace(tzinfo=None)
+        return start_utc <= utc_naive < end_utc
+
+    def utcoffset(self, dt: datetime | None) -> timedelta:
+        return self._std + (self._dst if self._is_dst(dt) else timedelta(0))
+
+    def dst(self, dt: datetime | None) -> timedelta:
+        return self._dst if self._is_dst(dt) else timedelta(0)
+
+    def tzname(self, dt: datetime | None) -> str:
+        return self._dst_abbr if self._is_dst(dt) else self._std_abbr
+
+    def __repr__(self) -> str:
+        return f"_RuleDstTz({self._key!r})"
+
+
+_DST_FALLBACKS: dict[str, _RuleDstTz] = {
+    "America/New_York": _RuleDstTz("America/New_York", -300, "EST", "EDT", "us"),
+    "America/Chicago": _RuleDstTz("America/Chicago", -360, "CST", "CDT", "us"),
+    "America/Denver": _RuleDstTz("America/Denver", -420, "MST", "MDT", "us"),
+    "America/Los_Angeles": _RuleDstTz("America/Los_Angeles", -480, "PST", "PDT", "us"),
+    "Europe/London": _RuleDstTz("Europe/London", 0, "GMT", "BST", "eu"),
+    "Europe/Berlin": _RuleDstTz("Europe/Berlin", 60, "CET", "CEST", "eu"),
+}
+
+
+def detect_local_timezone() -> str:
+    """Best-effort IANA timezone name for this machine, falling back safely to 'UTC'."""
+    try:
+        local_dt = datetime.now().astimezone()
+        info = local_dt.tzinfo
+        key = getattr(info, "key", None)
+        if isinstance(key, str) and key:
+            zone(key)
+            return key
+    except Exception:
+        pass
+
+    # Windows registry check (canonical TimeZoneKeyName even during DST)
+    if __import__("os").name == "nt":
+        try:
+            import winreg  # type: ignore[import-not-found]
+
+            with winreg.OpenKey(
+                winreg.HKEY_LOCAL_MACHINE,
+                r"SYSTEM\CurrentControlSet\Control\TimeZoneInformation",
+            ) as reg_key:
+                win_name, _ = winreg.QueryValueEx(reg_key, "TimeZoneKeyName")
+            if isinstance(win_name, str) and win_name in _WINDOWS_TO_IANA:
+                mapped = _WINDOWS_TO_IANA[win_name]
+                zone(mapped)
+                return mapped
+        except Exception:
+            pass
+
+    try:
+        local_dt = datetime.now().astimezone()
+        tz_label = local_dt.tzname() or ""
+        if tz_label in _WINDOWS_TO_IANA:
+            mapped = _WINDOWS_TO_IANA[tz_label]
+            zone(mapped)
+            return mapped
+        offset = local_dt.utcoffset()
+        if offset is not None:
+            mins = round(offset.total_seconds() / 60)
+            if mins == 330:
+                return "Asia/Kolkata"
+            if mins == 0:
+                return "UTC"
+            if mins == -300 or (mins == -240 and "eastern" in tz_label.lower()):
+                return "America/New_York"
+    except Exception:
+        pass
+    return "UTC"
+
+
+def _normalize_zone_name(name: str | None) -> str:
+    cleaned = (name or "").strip()
+    if not cleaned or cleaned.lower() == "auto":
+        return detect_local_timezone()
+    return cleaned
 
 
 def zone(name: str) -> tzinfo:
+    target = _normalize_zone_name(name)
     try:
-        return ZoneInfo(name)
+        return ZoneInfo(target)
     except (ZoneInfoNotFoundError, ValueError):
-        if name in _FIXED_OFFSETS:
-            return timezone(timedelta(minutes=_FIXED_OFFSETS[name]), name)
+        if target in _FIXED_OFFSETS:
+            mins, abbr = _FIXED_OFFSETS[target]
+            return timezone(timedelta(minutes=mins), abbr)
+        if target in _DST_FALLBACKS:
+            return _DST_FALLBACKS[target]
         raise
+
+
+def resolved_timezone(config_or_name: Any = None) -> str:
+    """Resolve effective IANA timezone from config (`user.timezone` -> `schedule.timezone` -> local -> UTC)."""
+    if isinstance(config_or_name, str):
+        candidate = config_or_name.strip()
+        if not candidate or candidate.lower() == "auto":
+            return detect_local_timezone()
+        try:
+            zone(candidate)
+            return candidate
+        except Exception:
+            return "UTC"
+    if config_or_name is not None:
+        user_tz = getattr(getattr(config_or_name, "user", None), "timezone", None)
+        if isinstance(user_tz, str) and user_tz.strip() and user_tz.strip().lower() != "auto":
+            return resolved_timezone(user_tz)
+        sched_tz = getattr(getattr(config_or_name, "schedule", None), "timezone", None)
+        if isinstance(sched_tz, str) and sched_tz.strip() and sched_tz.strip().lower() != "auto":
+            return resolved_timezone(sched_tz)
+    return detect_local_timezone()
+
+
+def format_utc_reset_in_tz(
+    tz_name: str | None, *, utc_hour: int = 0, utc_minute: int = 0, on: datetime | None = None
+) -> str:
+    """Format daily 00:00 UTC quota reset time in `tz_name` (e.g. '05:30 IST', '19:00 EST', '00:00 UTC')."""
+    resolved = resolved_timezone(tz_name)
+    tz = zone(resolved)
+    ref = (on or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    utc_reset = datetime(ref.year, ref.month, ref.day, utc_hour, utc_minute, tzinfo=timezone.utc)
+    local_reset = utc_reset.astimezone(tz)
+    label = local_reset.tzname() or resolved
+    return f"{local_reset.strftime('%H:%M')} {label}"
 
 
 def local_time(hhmm: str, zone_name: str, *, on: datetime | None = None) -> tuple[str, int]:
     """(HH:MM on this machine's clock, day shift) for a time given in `zone_name`. Day shift is -1/0/+1."""
     hour, minute = (int(part) for part in hhmm.split(":"))
-    base = (on or datetime.now(zone(zone_name))).astimezone(zone(zone_name))
+    tz = zone(zone_name)
+    base = (on or datetime.now(tz)).astimezone(tz)
     source = base.replace(hour=hour, minute=minute, second=0, microsecond=0)
     local = source.astimezone()
     return local.strftime("%H:%M"), (local.date() - source.date()).days
@@ -140,6 +352,7 @@ def next_occurrence(spec: TaskSpec, now: datetime, zone_name: str) -> datetime |
 
 
 def describe_triggers(spec: TaskSpec, zone_name: str) -> str:
+    resolved = resolved_timezone(zone_name)
     parts = []
     for trigger in spec.triggers:
         if trigger.kind == "daily":
@@ -148,8 +361,11 @@ def describe_triggers(spec: TaskSpec, zone_name: str) -> str:
             parts.append(f"every {trigger.weekday} at {', '.join(trigger.times)}")
         else:
             parts.append(f"every {trigger.every_hours} h from {trigger.times[0]}")
-    return "; ".join(parts) + f" ({zone_name})"
+    return "; ".join(parts) + f" ({resolved})"
 
 
-__all__ = ["EMAIL_ANCHOR", "Step", "TaskSpec", "Trigger", "WEEKDAYS", "build_task_specs", "describe_triggers",
-           "local_time", "next_occurrence", "occurrences"]
+__all__ = [
+    "COMMON_TIMEZONES", "EMAIL_ANCHOR", "Step", "TaskSpec", "Trigger", "WEEKDAYS",
+    "build_task_specs", "describe_triggers", "detect_local_timezone", "format_utc_reset_in_tz",
+    "local_time", "next_occurrence", "occurrences", "resolved_timezone", "zone",
+]

@@ -15,6 +15,7 @@ Endpoints for the 10 Settings sections:
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import logging
 import os
@@ -87,6 +88,10 @@ def get_settings(request: Request, config: ConfigDep) -> dict[str, Any]:
     gmail_token_file = get_secrets_dir(config.project_root) / "token.json"
     gmail_present = gmail_token_file.is_file() and gmail_token_file.stat().st_size > 0
 
+    from jobhunt.schedule.definitions import detect_local_timezone, resolved_timezone
+
+    tz_name = resolved_timezone(config)
+    detected = detect_local_timezone()
     return {
         "models": {
             "score": config.models.score,
@@ -106,7 +111,15 @@ def get_settings(request: Request, config: ConfigDep) -> dict[str, Any]:
             "backend": config.schedule.backend,
             "ingest_times": list(config.schedule.ingest_times),
             "match_time": config.schedule.match_time,
-            "timezone": config.schedule.timezone,
+            "timezone": tz_name,
+            "configured_timezone": config.user.timezone or config.schedule.timezone,
+            "detected_timezone": detected,
+        },
+        "user": {
+            "home_country": config.user.home_country,
+            "timezone": tz_name,
+            "configured_timezone": config.user.timezone or config.schedule.timezone,
+            "detected_timezone": detected,
         },
         "sources": {k: {"enabled": v.enabled} for k, v in config.sources.items()},
         "ui": {
@@ -126,9 +139,28 @@ def get_settings(request: Request, config: ConfigDep) -> dict[str, Any]:
 
 @router.put("")
 @router.post("")
-def update_settings(body: SettingsUpdateRequest, config: ConfigDep) -> dict[str, Any]:
+def update_settings(body: SettingsUpdateRequest, request: Request, config: ConfigDep) -> dict[str, Any]:
     """Update settings in data/settings.yaml (config.yaml is never rewritten)."""
+    from jobhunt.schedule.definitions import zone
+
+    for section in ("user", "schedule"):
+        sec_data = body.settings.get(section)
+        if isinstance(sec_data, dict) and isinstance(sec_data.get("timezone"), str):
+            tz_val = sec_data["timezone"].strip() or "auto"
+            if tz_val.lower() != "auto":
+                try:
+                    zone(tz_val)
+                except Exception as exc:
+                    raise HTTPException(status_code=422, detail=f"Invalid timezone: {tz_val}") from exc
     updated = write_settings_file(body.settings, config.project_root, data_dir=config.data_dir)
+    new_user = config.user
+    new_sched = config.schedule
+    if isinstance(body.settings.get("user"), dict) and "timezone" in body.settings["user"]:
+        new_user = dataclasses.replace(new_user, timezone=body.settings["user"]["timezone"])
+    if isinstance(body.settings.get("schedule"), dict) and "timezone" in body.settings["schedule"]:
+        new_sched = dataclasses.replace(new_sched, timezone=body.settings["schedule"]["timezone"])
+    if not getattr(request.app.state, "demo_mode", False):
+        request.app.state.config = dataclasses.replace(config, user=new_user, schedule=new_sched)
     return {"status": "ok", "settings": updated}
 
 
@@ -269,7 +301,7 @@ def _run_gemini_probe(
             "detail": None, "estimate": estimate,
             "billing": get_gemini_billing_status(db, config).as_dict(),
         }
-    ledger = UsageLedger(db, config.pricing)
+    ledger = UsageLedger(db, config.pricing, timezone_name=config.effective_timezone)
     decision = BudgetGuard(ledger, config.budget).check_generate(estimate["estimated_usd"], interactive=True)
     if not decision:
         return {
@@ -349,7 +381,7 @@ def get_available_models(request: Request, config: ConfigDep) -> dict[str, Any]:
 def get_budget_view(config: ConfigDep, db: ReadDb) -> dict[str, Any]:
     """Return budget settings, today's usage, estimated spend, and UTC reset time."""
     try:
-        ledger = UsageLedger(db, config.pricing)
+        ledger = UsageLedger(db, config.pricing, timezone_name=config.effective_timezone)
         summary = ledger.summary()
         today_calls = summary.generate_calls_today
         today_interactive = summary.interactive_calls_today
@@ -533,13 +565,23 @@ def reload_tailoring(request: Request, config: Any) -> Any:
 @router.get("/schedule")
 def get_schedule_view(config: ConfigDep) -> dict[str, Any]:
     """Return configured schedule times and background installer status."""
+    from jobhunt.matching.budget import daily_reset_note
+    from jobhunt.schedule.definitions import COMMON_TIMEZONES, detect_local_timezone, resolved_timezone
+
+    tz_name = resolved_timezone(config)
+    detected = detect_local_timezone()
+    configured = config.user.timezone or config.schedule.timezone or "auto"
     return {
         "backend": config.schedule.backend,
         "supported_backends": ["windows_task_scheduler", "macos_launchd", "in_app", "none"],
         "ingest_times": list(config.schedule.ingest_times),
         "match_time": config.schedule.match_time,
         "triage_time": config.schedule.triage_time or "07:30",
-        "timezone": config.schedule.timezone,
+        "timezone": tz_name,
+        "configured_timezone": configured,
+        "detected_timezone": detected,
+        "available_timezones": list(COMMON_TIMEZONES),
+        "daily_reset_note": daily_reset_note(tz_name),
         "installed": False,
         "install_command": "jobhunt schedule-install",
     }
@@ -555,8 +597,10 @@ class ScheduleUpdateRequest(BaseModel):
 
 @router.post("/schedule")
 @router.put("/schedule")
-def update_schedule(body: ScheduleUpdateRequest, config: ConfigDep) -> dict[str, Any]:
+def update_schedule(body: ScheduleUpdateRequest, request: Request, config: ConfigDep) -> dict[str, Any]:
     """Save schedule preferences to data/settings.yaml (times must be HH:MM, 24-hour)."""
+    from jobhunt.schedule.definitions import zone
+
     clock = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
     bad = [t for t in [*(body.ingest_times or []), *(t for t in (body.match_time, body.triage_time) if t is not None)]
            if not clock.match(t)]
@@ -572,8 +616,30 @@ def update_schedule(body: ScheduleUpdateRequest, config: ConfigDep) -> dict[str,
     if body.triage_time is not None:
         updates["schedule"]["triage_time"] = body.triage_time
     if body.timezone is not None:
-        updates["schedule"]["timezone"] = body.timezone
+        tz_clean = body.timezone.strip() or "auto"
+        if tz_clean.lower() != "auto":
+            try:
+                zone(tz_clean)
+            except Exception as exc:
+                raise HTTPException(status_code=422, detail=f"Invalid timezone: {tz_clean}") from exc
+        updates["schedule"]["timezone"] = tz_clean
+        updates["user"] = {"timezone": tz_clean}
     write_settings_file(updates, config.project_root, data_dir=config.data_dir)
+    if not getattr(request.app.state, "demo_mode", False):
+        new_sched = dataclasses.replace(
+            config.schedule,
+            backend=updates["schedule"].get("backend", config.schedule.backend),
+            ingest_times=tuple(updates["schedule"].get("ingest_times", config.schedule.ingest_times)),
+            match_time=updates["schedule"].get("match_time", config.schedule.match_time),
+            triage_time=updates["schedule"].get("triage_time", config.schedule.triage_time),
+            timezone=updates["schedule"].get("timezone", config.schedule.timezone),
+        )
+        new_user = (
+            dataclasses.replace(config.user, timezone=updates["user"]["timezone"])
+            if "user" in updates
+            else config.user
+        )
+        request.app.state.config = dataclasses.replace(config, user=new_user, schedule=new_sched)
     return {"status": "ok", "schedule": updates}
 
 

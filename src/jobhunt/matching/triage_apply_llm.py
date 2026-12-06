@@ -715,7 +715,7 @@ def apply_local_llm_triage(
         logger.warning(res.blast_radius_detail)
 
     # 6. High-stakes check for top 50 non-Gemini removals and persistence
-    ledger = UsageLedger(connection, config.pricing)
+    ledger = UsageLedger(connection, config.pricing, timezone_name=config.effective_timezone)
     guard = BudgetGuard(ledger, config.budget)
 
     for item in candidate_decisions:

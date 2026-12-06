@@ -41,7 +41,7 @@ def make_tailor(connection: sqlite3.Connection, config: Config, *, use_llm: bool
             fallback = GeminiClient(gemini_key, config.gemini) if gemini_key else None
         elif gemini_key:
             client = GeminiClient(gemini_key, config.gemini)
-    ledger = UsageLedger(connection, config.pricing)
+    ledger = UsageLedger(connection, config.pricing, timezone_name=config.effective_timezone)
     tailor = Tailor(connection, config, compiler, client, ledger=ledger, guard=BudgetGuard(ledger, config.budget),
                     fallback_client=fallback)
     return tailor, _Closer(client, fallback)

@@ -112,7 +112,11 @@ def _matching_health(connection: sqlite3.Connection, config: Config, now: dateti
         profiles = [row[0] for row in connection.execute("SELECT name FROM profiles ORDER BY name")]
     except sqlite3.OperationalError:       # matching tables not present yet
         return None
-    from jobhunt.matching.budget import compute_budget_forecast, project_monthly
+    from jobhunt.matching.budget import compute_budget_forecast, daily_reset_note, project_monthly
+    from jobhunt.schedule.definitions import resolved_timezone, zone
+
+    tz_name = resolved_timezone(config)
+    local_today = now.astimezone(zone(tz_name)).date()
 
     stages: list[LocalStage] = []
     try:
@@ -126,7 +130,7 @@ def _matching_health(connection: sqlite3.Connection, config: Config, now: dateti
                 detail=latest["detail"] if latest else None))
     except sqlite3.OperationalError:
         stages = []
-    projection = project_monthly(connection, config, now.date())
+    projection = project_monthly(connection, config, local_today)
     forecast = compute_budget_forecast(connection, config, now)
     return MatchingHealth(
         local_stages=stages, projection=CostProjection(**projection.__dict__),
@@ -137,6 +141,7 @@ def _matching_health(connection: sqlite3.Connection, config: Config, now: dateti
             triage_calls_today=triage_calls_today(connection, now), triage_call_cap=config.budget.triage_daily_calls,
             usd_month=round(float(usage[2]), 4), monthly_usd_cap=config.budget.monthly_usd,
             embedded_texts_today=int(usage[3]), daily_embedding_cap=config.budget.daily_embedding_texts,
+            timezone=tz_name, reset_note=daily_reset_note(tz_name, on=now),
         ),
         embedding_coverage=round(embedded / embeddable, 4) if embeddable else 0.0,
         embedded=embedded, embeddable=embeddable, scored_jobs=scored,

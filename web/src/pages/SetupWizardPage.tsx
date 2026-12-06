@@ -99,6 +99,21 @@ export function SetupWizardPage() {
   const [ingestResult, setIngestResult] = useState<any | null>(null)
   const [readiness, setReadiness] = useState<ReadinessChecklist | null>(null)
   const [ollamaOnline, setOllamaOnline] = useState<boolean>(false)
+  const [scheduleTimezone, setScheduleTimezone] = useState<string>('auto')
+  const [detectedTimezone, setDetectedTimezone] = useState<string>('UTC')
+  const [effectiveTimezone, setEffectiveTimezone] = useState<string>('UTC')
+  const [availableTimezones, setAvailableTimezones] = useState<string[]>([
+    'auto',
+    'Asia/Kolkata',
+    'America/New_York',
+    'America/Chicago',
+    'America/Los_Angeles',
+    'Europe/London',
+    'Europe/Berlin',
+    'Asia/Singapore',
+    'Asia/Tokyo',
+    'UTC',
+  ])
 
   useEffect(() => {
     // Fetch initial setup state & readiness
@@ -121,6 +136,20 @@ export function SetupWizardPage() {
     // Check existing resumes
     requestJson<{ bases: any[] }>('/api/resumes/bases')
       .then((res) => setUploadedBases(res.bases || []))
+      .catch(() => {})
+
+    // Load detected & configured timezone
+    requestJson<any>('/api/settings/schedule')
+      .then((res) => {
+        if (res.detected_timezone) setDetectedTimezone(res.detected_timezone)
+        if (res.timezone) setEffectiveTimezone(res.timezone)
+        if (res.configured_timezone || res.timezone) {
+          setScheduleTimezone(res.configured_timezone || res.timezone || 'auto')
+        }
+        if (Array.isArray(res.available_timezones) && res.available_timezones.length > 0) {
+          setAvailableTimezones(res.available_timezones)
+        }
+      })
       .catch(() => {})
   }, [])
 
@@ -1599,8 +1628,30 @@ export function SetupWizardPage() {
               </p>
             </div>
 
-            <div className="p-4 bg-surface-raised/40 border border-border rounded-xl space-y-2 text-xs">
-              <p className="font-semibold text-text">Configured Ingest Times (Local Time):</p>
+            <div className="p-4 bg-surface-raised/40 border border-border rounded-xl space-y-3 text-xs">
+              <div>
+                <p className="font-semibold text-text">Timezone</p>
+                <p className="text-text-muted mt-0.5">
+                  Detected local timezone: <code className="font-mono text-text">{detectedTimezone}</code> (active:{' '}
+                  <code className="font-mono text-text">{scheduleTimezone === 'auto' ? detectedTimezone : scheduleTimezone}</code>)
+                </p>
+                <select
+                  aria-label="Timezone"
+                  className="mt-1.5 w-full p-2 border border-border rounded-md bg-surface text-text font-mono"
+                  value={scheduleTimezone}
+                  onChange={(e) => setScheduleTimezone(e.target.value)}
+                >
+                  {availableTimezones.map((tz) => (
+                    <option key={tz} value={tz}>
+                      {tz === 'auto' ? `Auto-detect (${detectedTimezone})` : tz}
+                    </option>
+                  ))}
+                  {scheduleTimezone && scheduleTimezone !== 'auto' && !availableTimezones.includes(scheduleTimezone) && (
+                    <option value={scheduleTimezone}>{scheduleTimezone}</option>
+                  )}
+                </select>
+              </div>
+              <p className="font-semibold text-text">Configured Ingest Times ({scheduleTimezone === 'auto' ? effectiveTimezone : scheduleTimezone}):</p>
               <p className="font-mono text-text-muted">06:30, 09:30, 12:30, 15:30, 18:30</p>
               <p className="mt-3 font-semibold text-text">One-click background install:</p>
               <p className="font-mono text-accent font-semibold">python -m jobhunt schedule-install</p>
@@ -1624,7 +1675,17 @@ export function SetupWizardPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => goToStep(8)}
+                  onClick={async () => {
+                    try {
+                      await requestJson('/api/settings/schedule', {
+                        method: 'POST',
+                        body: JSON.stringify({ timezone: scheduleTimezone }),
+                      })
+                    } catch {
+                      // non-blocking
+                    }
+                    goToStep(8)
+                  }}
                   className="px-5 py-2 text-xs font-semibold rounded-md bg-accent text-on-accent hover:opacity-90 cursor-pointer shadow-xs transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring"
                 >
                   Continue to Gmail Alerts →

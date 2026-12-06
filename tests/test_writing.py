@@ -209,7 +209,9 @@ def test_over_budget_gives_an_outline_for_letters_and_a_refusal_for_answers(conn
     job_id = job(connection)
     letter = service.cover_letter(job_id)
     assert client.calls == 0 and letter.source == "outline" and "over budget" in letter.message
-    assert "interactive limit reached today" in letter.message and "resets 05:30 IST" in letter.message
+    from jobhunt.matching.budget import daily_reset_note
+
+    assert "interactive limit reached today" in letter.message and daily_reset_note() in letter.message
     answer = service.answer(job_id, "Why do you want to work here?")
     assert client.calls == 0 and answer.source == "refusal" and "over budget" in answer.text.lower()
     assert answer.cost_usd == 0

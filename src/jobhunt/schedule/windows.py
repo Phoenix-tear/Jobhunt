@@ -22,7 +22,7 @@ from xml.sax.saxutils import escape
 from jobhunt.config import Config
 from jobhunt.errors import JobHuntError
 from jobhunt.schedule.definitions import (
-    TaskSpec, Trigger, build_task_specs, describe_triggers, local_time,
+    TaskSpec, Trigger, build_task_specs, describe_triggers, local_time, resolved_timezone,
 )
 
 Runner = Callable[[Sequence[str]], "subprocess.CompletedProcess[str]"]
@@ -104,8 +104,8 @@ def _trigger_xml(trigger: Trigger, zone_name: str) -> list[str]:
 
 
 def task_xml(spec: TaskSpec, config: Config, *, python: str, arguments: str, working_directory: str) -> str:
-    settings = config.schedule
-    triggers = [line for trigger in spec.triggers for line in _trigger_xml(trigger, settings.timezone)]
+    tz_name = resolved_timezone(config)
+    triggers = [line for trigger in spec.triggers for line in _trigger_xml(trigger, tz_name)]
     on_battery_blocked = "true" if spec.heavy else "false"
     return f"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
@@ -128,8 +128,8 @@ def task_xml(spec: TaskSpec, config: Config, *, python: str, arguments: str, wor
     <AllowStartOnDemand>true</AllowStartOnDemand>
     <Enabled>true</Enabled>
     <Hidden>false</Hidden>
-    <WakeToRun>{'true' if settings.wake_to_run else 'false'}</WakeToRun>
-    <ExecutionTimeLimit>PT{spec.time_limit_hours(settings)}H</ExecutionTimeLimit>
+    <WakeToRun>{'true' if config.schedule.wake_to_run else 'false'}</WakeToRun>
+    <ExecutionTimeLimit>PT{spec.time_limit_hours(config.schedule)}H</ExecutionTimeLimit>
     <Priority>7</Priority>
   </Settings>
   <Actions Context="Author">
@@ -170,7 +170,7 @@ def describe_plan(planned: list[PlannedTask], config: Config) -> str:
     lines = [f"schedule-install will create {len(planned)} Windows Task Scheduler task(s) for this user (no admin):", ""]
     for task in planned:
         lines.append(f"  {task.name}")
-        lines.append(f"      when:     {describe_triggers(task.spec, config.schedule.timezone)}")
+        lines.append(f"      when:     {describe_triggers(task.spec, resolved_timezone(config))}")
         lines.append(f"      runs:     {' ; '.join(' '.join(step) for step in task.spec.steps)}")
         lines.append(f"      command:  {task.command[0]} {task.arguments}")
         lines.append(f"      settings: only while logged on, run ASAP after a missed start, stop after "

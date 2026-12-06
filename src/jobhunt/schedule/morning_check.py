@@ -29,7 +29,7 @@ from typing import Any
 from jobhunt.config import Config
 from jobhunt.matching.budget import compute_budget_forecast
 from jobhunt.matching.triage_apply_llm import get_visible_relevant_jobs
-from jobhunt.schedule.definitions import build_task_specs, occurrences
+from jobhunt.schedule.definitions import build_task_specs, occurrences, resolved_timezone, zone
 from jobhunt.schedule.runner import ollama_answers
 from jobhunt.timeutil import parse_iso, to_iso, utc_now
 
@@ -65,9 +65,11 @@ def run_morning_check(
     output_path: Path | None = None,
 ) -> tuple[int, str]:
     now = now or utc_now()
-    today = now.date()
-    yesterday = today - timedelta(days=1)
-    yesterday_iso = f"{yesterday.isoformat()}T00:00:00Z"
+    tz_name = resolved_timezone(config)
+    tz = zone(tz_name)
+    local_now = now.astimezone(tz)
+    local_today_start = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
+    yesterday_iso = to_iso(local_today_start - timedelta(days=1))
     last_24h = now - timedelta(hours=24)
     last_24h_iso = to_iso(last_24h)
 
@@ -77,7 +79,7 @@ def run_morning_check(
     lines.append("=" * 80)
     lines.append("                         JOBHUNT MORNING CHECK")
     lines.append("=" * 80)
-    lines.append(f"Timestamp: {now.strftime('%Y-%m-%d %H:%M:%S UTC')}")
+    lines.append(f"Timestamp: {local_now.strftime('%Y-%m-%d %H:%M:%S %Z')} ({tz_name})")
     lines.append("")
 
     # 1. Scheduled Tasks Status
@@ -153,7 +155,7 @@ def run_morning_check(
             if base_from is not None:
                 check_from = max(base_from, last_24h)
                 if last_run["status"] not in ("ok", "running"):
-                    due = occurrences(spec, check_from, now, config.schedule.timezone)
+                    due = occurrences(spec, check_from, now, tz_name)
                     # Only count runs strictly after check_from and on or before now
                     due_past = [t for t in due if check_from < t <= now]
                     if due_past:
@@ -250,7 +252,7 @@ def run_morning_check(
     try:
         hidden_today = connection.execute(
             "SELECT COUNT(*) FROM job_auto_hidden WHERE hidden_at >= ? AND restored_at IS NULL",
-            (f"{today.isoformat()}T00:00:00Z",),
+            (to_iso(local_today_start),),
         ).fetchone()[0]
         lines.append(f"   Jobs Auto-Hidden Today : {hidden_today}")
     except sqlite3.OperationalError:

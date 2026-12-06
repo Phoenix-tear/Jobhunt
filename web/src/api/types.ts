@@ -500,6 +500,8 @@ export interface MatchingHealth {
     monthly_usd_cap: number
     embedded_texts_today: number
     daily_embedding_cap: number
+    timezone?: string | null
+    reset_note?: string | null
   }
   embedding_coverage: number
   embedded: number

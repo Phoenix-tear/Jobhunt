@@ -288,7 +288,7 @@ def tailor_estimate(connection: sqlite3.Connection, config: Config, job_id: int)
     average = connection.execute(
         "SELECT AVG(cost_usd) FROM tailored_resumes WHERE advice_source = 'gemini' AND cost_usd > 0").fetchone()[0]
     estimate = round(float(average), 4) if average else 0.005
-    ledger = UsageLedger(connection, config.pricing)
+    ledger = UsageLedger(connection, config.pricing, timezone_name=config.effective_timezone)
     summary = ledger.summary()
     decision = BudgetGuard(ledger, config.budget).check_generate(estimate, interactive=True)
     existing = connection.execute(

@@ -245,7 +245,7 @@ def run_live_smoke(
     proxy = _SmokeClientProxy(raw_client, connection, cap_usd, config.pricing)
 
     # Configure a run-local Config with experiment cap & llm_enabled=True (never persisted to disk)
-    base_ledger = UsageLedger(connection, config.pricing)
+    base_ledger = UsageLedger(connection, config.pricing, timezone_name=config.effective_timezone)
     month_spent_before = base_ledger.summary().usd_month
     capped_budget = dataclasses.replace(
         config.budget,
@@ -262,7 +262,7 @@ def run_live_smoke(
             dynamic=dataclasses.replace(config.tailoring.dynamic, use_model_plan=True),
         ),
     )
-    smoke_ledger = UsageLedger(connection, smoke_cfg.pricing, purpose_override="experiment")
+    smoke_ledger = UsageLedger(connection, smoke_cfg.pricing, purpose_override="experiment", timezone_name=smoke_cfg.effective_timezone)
     smoke_guard = BudgetGuard(smoke_ledger, smoke_cfg.budget)
     if compiler is not None:
         latex = compiler

@@ -65,7 +65,7 @@ def test_the_interactive_message_says_when_it_resets(ledger: UsageLedger) -> Non
     spend(ledger, "answer", 40)
     decision = guard_for(ledger).check_generate(0.0, interactive=True)
     assert not decision
-    assert decision.reason == "interactive limit reached today (40/40), resets 05:30 IST"
+    assert decision.reason == f"interactive limit reached today (40/40), {ledger.reset_note}"
 
 
 def test_embedding_calls_count_in_neither_counter(ledger: UsageLedger) -> None:

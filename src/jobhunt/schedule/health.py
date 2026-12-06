@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Any
 
 from jobhunt.config import Config
-from jobhunt.schedule.definitions import build_task_specs, describe_triggers, next_occurrence, occurrences
+from jobhunt.schedule.definitions import build_task_specs, describe_triggers, next_occurrence, occurrences, resolved_timezone
 from jobhunt.schedule.runner import GMAIL_STATE_KEY, REAUTH_COMMAND, get_state
 from jobhunt.timeutil import parse_iso, to_iso
 
@@ -20,6 +20,7 @@ def build_schedule_health(connection: sqlite3.Connection, config: Config, now: d
         any_run = connection.execute("SELECT 1 FROM scheduled_runs LIMIT 1").fetchone() is not None
     except sqlite3.OperationalError:
         any_run = False
+    tz_name = resolved_timezone(config)
     for key, spec in specs.items():
         last = last_ok = None
         if any_run:
@@ -28,15 +29,15 @@ def build_schedule_health(connection: sqlite3.Connection, config: Config, now: d
             last_ok = connection.execute(
                 "SELECT started_at FROM scheduled_runs WHERE task = ? AND status = 'ok' ORDER BY id DESC LIMIT 1",
                 (key,)).fetchone()
-        nxt = next_occurrence(spec, now, config.schedule.timezone)
+        nxt = next_occurrence(spec, now, tz_name)
         missed = 0
         if last_ok is not None:
             since = parse_iso(last_ok["started_at"])
-            missed = max(0, len(occurrences(spec, since, now, config.schedule.timezone)) - 1)
+            missed = max(0, len(occurrences(spec, since, now, tz_name)) - 1)
             # the due time right after the last success is not "missed" until a full interval has passed
         tasks.append({
             "task": key, "name": spec.task_name(config.schedule.task_prefix), "description": spec.description,
-            "schedule": describe_triggers(spec, config.schedule.timezone), "heavy": spec.heavy,
+            "schedule": describe_triggers(spec, tz_name), "heavy": spec.heavy,
             "last_run_at": last["started_at"] if last else None,
             "last_status": last["status"] if last else None,
             "last_duration_seconds": last["duration_seconds"] if last else None,
