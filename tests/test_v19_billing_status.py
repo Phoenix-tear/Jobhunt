@@ -26,7 +26,14 @@ def _seed_db(tmp_path: Path) -> tuple[sqlite3.Connection, object]:
     conn = connect(db_path)
     apply_migrations(conn, Path("migrations"))
     import dataclasses
-    cfg = dataclasses.replace(cfg, project_root=tmp_path, data_dir=data_dir, database_path=str(db_path))
+    cfg = dataclasses.replace(
+        cfg,
+        project_root=tmp_path,
+        data_dir=data_dir,
+        database_path=str(db_path),
+        user=dataclasses.replace(cfg.user, timezone="Asia/Kolkata"),
+        schedule=dataclasses.replace(cfg.schedule, timezone="Asia/Kolkata"),
+    )
     return conn, cfg
 
 
