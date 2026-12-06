@@ -7,8 +7,9 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 
 from fastapi.testclient import TestClient
+import pytest
 
-from jobhunt.api import today
+from jobhunt.api import routes_today, today
 from jobhunt.timeutil import to_iso
 from tests.api.conftest import add_job, add_relevance
 
@@ -126,12 +127,13 @@ def test_tracker_follow_ups_interviews_and_approved_resumes(client: TestClient, 
     assert "Approved Not Applied" not in titles(client.get("/api/today").json()["approved_not_applied"])
 
 
-def test_counts_per_source_today(client: TestClient, db: sqlite3.Connection) -> None:
-    local_noon = to_iso(
-        datetime.now().astimezone().replace(hour=12, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
-    )
-    relevant(db, "A", sources=[("greenhouse", "https://boards.greenhouse.io/a/jobs/1")], first_seen_at=local_noon)
-    relevant(db, "B", sources=[("lever", "https://jobs.lever.co/b/1")], first_seen_at=local_noon)
+def test_counts_per_source_today(client: TestClient, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Freeze route clock to 12:00 IST (06:30 UTC) so the test is independent of OS timezone and midnight rollovers.
+    fixed_now = datetime(2026, 12, 7, 6, 30, tzinfo=timezone.utc)
+    monkeypatch.setattr(routes_today, "utc_now", lambda: fixed_now)
+    same_day = "2026-12-07T06:00:00Z"
+    relevant(db, "A", sources=[("greenhouse", "https://boards.greenhouse.io/a/jobs/1")], first_seen_at=same_day)
+    relevant(db, "B", sources=[("lever", "https://jobs.lever.co/b/1")], first_seen_at=same_day)
     relevant(db, "C", sources=[("lever", "https://jobs.lever.co/c/1")], first_seen_at="2026-01-01T00:00:00Z")
     sources = {row["source"]: row for row in client.get("/api/today").json()["sources"]}
     assert sources["greenhouse"]["new_today"] == 1 and sources["lever"]["new_today"] == 1
