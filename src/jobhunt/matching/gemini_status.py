@@ -13,7 +13,12 @@ from jobhunt.matching.gemini import GeminiBillingError, GeminiQuotaError, is_bil
 from jobhunt.timeutil import parse_iso, to_iso, utc_now
 
 GEMINI_STATUS_KEY = "gemini_api_status"
-CREDIT_FIX_SENTENCE = "Credits must be added in Google AI Studio or Cloud billing to restore Gemini calls."
+BILLING_PROBE_COOLDOWN_MINUTES = 30
+CREDIT_FIX_SENTENCE = "Prepayment credits depleted — add credits in Google AI Studio or Cloud billing to restore Gemini calls."
+BALANCE_FIX_SENTENCE = (
+    "Billing account has an outstanding balance — pay the outstanding balance at the billing page "
+    "(https://aistudio.google.com/billing) in Google AI Studio; adding credits may not fix it."
+)
 QUOTA_FIX_SENTENCE = "Gemini rate or daily quota limit (429) hit recently; retry later or lower daily call limits."
 
 _HTTP_STATUS_RE = re.compile(r"HTTP (\d{3})")
@@ -24,8 +29,9 @@ class GeminiBillingStatus:
     """Normalized Gemini billing and recent-error state for Health, morning-check, and doctor."""
 
     status: str                  # "ok" | "billing" | "quota"
-    label: str                   # "OK" | "billing error (402) since <date>" | "rate/quota error (429) since <date>"
+    label: str                   # "OK" | "billing error (402) since <date>" | "billing error (403) since <date>" | "quota/rate error (429) since <date>"
     message: str                 # Plain-language status / remediation sentence
+    billing_kind: str | None = None  # "credits_depleted" | "outstanding_balance" | None
     since: str | None = None
     last_seen_at: str | None = None
     recent_error_24h: bool = False
@@ -37,12 +43,27 @@ class GeminiBillingStatus:
             "status": self.status,
             "label": self.label,
             "message": self.message,
+            "billing_kind": self.billing_kind,
             "since": self.since,
             "last_seen_at": self.last_seen_at,
             "recent_error_24h": self.recent_error_24h,
             "recent_code": self.recent_code,
             "detail": self.detail,
         }
+
+
+def classify_billing_issue(text: str, status: int | None = None) -> tuple[str, str]:
+    """Return `(billing_kind, guidance_message)` distinguishing 402 credits depleted vs 403 outstanding balance."""
+    lowered = (text or "").lower()
+    if (
+        status == 403
+        or "outstanding balance" in lowered
+        or "billing account" in lowered
+        or "aistudio.google.com/billing" in lowered
+        or ("make a payment" in lowered and "billing" in lowered)
+    ):
+        return "outstanding_balance", BALANCE_FIX_SENTENCE
+    return "credits_depleted", CREDIT_FIX_SENTENCE
 
 
 def is_quota_error(error: BaseException | str, status: int | None = None) -> bool:
@@ -78,6 +99,7 @@ def record_gemini_outcome(
     status_code: int | None = None,
     message: str = "",
     now: datetime | None = None,
+    probe_attempted: bool = False,
 ) -> None:
     """Persist the latest Gemini API call outcome in `app_state` (safe no-op if `app_state` is absent)."""
     try:
@@ -96,6 +118,7 @@ def record_gemini_outcome(
             "since": None,
             "last_seen_at": now_iso,
             "last_ok_at": now_iso,
+            "last_probe_at": now_iso,
             "message": "",
         }
     else:
@@ -122,6 +145,7 @@ def record_gemini_outcome(
         codes_seen = list(existing.get("codes_seen") or []) if existing.get("status") == kind else []
         if code not in codes_seen:
             codes_seen.append(code)
+        last_probe = now_iso if probe_attempted else (existing.get("last_probe_at") if existing.get("status") == kind else None)
         payload = {
             "status": kind,
             "http_status": code,
@@ -129,6 +153,7 @@ def record_gemini_outcome(
             "since": since,
             "last_seen_at": now_iso,
             "last_ok_at": existing.get("last_ok_at"),
+            "last_probe_at": last_probe,
             "message": raw_text[:300],
         }
 
@@ -137,6 +162,49 @@ def record_gemini_outcome(
            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at""",
         (GEMINI_STATUS_KEY, json.dumps(payload), now_iso),
     )
+
+
+def billing_probe_gate(
+    connection: sqlite3.Connection | None,
+    *,
+    now: datetime | None = None,
+    cooldown_minutes: int = BILLING_PROBE_COOLDOWN_MINUTES,
+) -> tuple[bool, bool, str]:
+    """Advisory billing check: never locks out permanently; allows 1 probe per `cooldown_minutes` after failure.
+
+    Returns `(allowed, billing_active, reason)`:
+    - `(True, False, "")` when billing status is OK (or unknown) -> proceed normally.
+    - `(True, True, "")` when billing error is active and no probe failed within `cooldown_minutes` -> allow 1 probe call.
+    - `(False, True, reason)` when a billing probe already failed within `cooldown_minutes` -> skip Gemini calls until cooldown elapses.
+    """
+    if connection is None:
+        return True, False, ""
+    current = now or utc_now()
+    status = get_gemini_billing_status(connection, now=current)
+    if status.status != "billing":
+        return True, False, ""
+
+    last_probe_dt: datetime | None = None
+    try:
+        if _ensure_app_state(connection):
+            row = connection.execute("SELECT value FROM app_state WHERE key = ?", (GEMINI_STATUS_KEY,)).fetchone()
+            if row and row[0]:
+                state = json.loads(row[0])
+                raw_probe = state.get("last_probe_at")
+                if raw_probe:
+                    last_probe_dt = parse_iso(raw_probe)
+    except (sqlite3.OperationalError, ValueError, TypeError):
+        last_probe_dt = None
+
+    if last_probe_dt is not None:
+        elapsed = current - last_probe_dt
+        window = timedelta(minutes=max(1, cooldown_minutes))
+        if elapsed < window:
+            wait_mins = max(1, int((window - elapsed).total_seconds() // 60) + 1)
+            return False, True, (
+                f"Gemini billing error cooldown active (1 probe per {cooldown_minutes}m; retry in ~{wait_mins}m)"
+            )
+    return True, True, ""
 
 
 def _format_local_date(iso_ts: str, config: Any | None) -> str:
@@ -249,12 +317,16 @@ def get_gemini_billing_status(
         since_iso = to_iso(earliest_dt)
         last_iso = to_iso(latest_dt)
         since_date = _format_local_date(since_iso, config)
-        display_code = 402 if any(c == 402 for _, c, _ in billing_events) else latest_code
+        billing_kind, guidance = classify_billing_issue(latest_msg, latest_code)
+        display_code = 403 if billing_kind == "outstanding_balance" else (
+            402 if any(c == 402 for _, c, _ in billing_events) else latest_code
+        )
         recent_24h = latest_dt >= cutoff_24h
         return GeminiBillingStatus(
             status="billing",
             label=f"billing error ({display_code}) since {since_date}",
-            message=CREDIT_FIX_SENTENCE,
+            message=guidance,
+            billing_kind=billing_kind,
             since=since_iso,
             last_seen_at=last_iso,
             recent_error_24h=recent_24h,

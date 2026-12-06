@@ -197,6 +197,8 @@ def run_morning_check(
         lines.append("   Gemini Billing      : OK")
     else:
         lines.append(f"   Gemini Billing      : {billing.label} — {billing.message}")
+        if billing.detail:
+            lines.append(f"   Google Message      : {billing.detail}")
         attention_reasons.append(f"Gemini {billing.label}: {billing.message}")
     lines.append("")
 

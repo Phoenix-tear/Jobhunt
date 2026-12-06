@@ -375,8 +375,22 @@ def explain_gemini_error(error: BaseException) -> tuple[str, str]:
     text = str(error).lower()
     status = getattr(error, "status", None)
     if is_billing_error(error, status):
-        return "billing", ("Your Gemini account has no prepaid credit left (HTTP %s). Credits must be added "
-                           "in Google AI Studio or Cloud billing; the key itself is fine." % (status or 402))
+        if (
+            status == 403
+            or "outstanding balance" in text
+            or "billing account" in text
+            or "aistudio.google.com/billing" in text
+            or ("make a payment" in text and "billing" in text)
+        ):
+            return "billing", (
+                "Your Gemini billing account has an outstanding balance (HTTP 403). "
+                "Pay the outstanding balance at the billing page in Google AI Studio "
+                "(https://aistudio.google.com/billing); adding credits may not fix it."
+            )
+        return "billing", (
+            "Your Gemini account has no prepaid credit left (HTTP %s: prepayment credits depleted). "
+            "Add credits in Google AI Studio or Cloud billing; the key itself is fine." % (status or 402)
+        )
     if isinstance(error, GeminiAuthError) and status == 401 or status == 401 or "api key not valid" in text or "api_key_invalid" in text:
         return "invalid_key", "Google rejected this key (invalid, expired or revoked). Create a new key in Google AI Studio."
     if status == 403 or isinstance(error, GeminiAuthError):

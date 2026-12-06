@@ -100,6 +100,35 @@ describe('Settings > Gemini', () => {
     expect(await screen.findByText(/Present \(ending in …1111\)/)).toBeInTheDocument()
     expect(api.callsTo('GET', '/api/settings/secrets-status').length).toBeGreaterThan(0)
   })
+
+  it('shows 403 exact Google message in Settings > Gemini and clears on Re-check button click', async () => {
+    const api = mockApi({
+      'GET /api/settings/secrets-status': () => ({
+        gemini_key: stored,
+        gemini_billing: {
+          status: 'billing',
+          label: 'billing error (403) since 2026-12-04',
+          message: 'Pay the outstanding balance at the billing page; adding credits may not fix it.',
+          detail: 'HTTP 403 PERMISSION_DENIED: Your billing account has an outstanding balance.',
+          recent_error_24h: true,
+          recent_code: 403,
+        },
+      }),
+      'POST /api/settings/gemini-billing/recheck': () => ({
+        ok: true,
+        code: 'ok',
+        message: 'Gemini answered the test request.',
+        billing: { status: 'ok', label: 'OK', message: 'OK', recent_error_24h: false },
+      }),
+    })
+    renderWithProviders(<GeminiTab modelsData={null} />)
+    const box = await screen.findByTestId('gemini-billing-status')
+    expect(box).toHaveTextContent('Pay the outstanding balance at the billing page')
+    expect(box).toHaveTextContent('Google message: HTTP 403 PERMISSION_DENIED')
+    fireEvent.click(screen.getByRole('button', { name: 'Re-check Gemini billing now' }))
+    await waitFor(() => expect(api.callsTo('POST', '/api/settings/gemini-billing/recheck')).toHaveLength(1))
+    expect(await screen.findByTestId('gemini-billing-status')).toHaveTextContent('Billing Status: OK')
+  })
 })
 
 const card = {

@@ -185,12 +185,15 @@ def validate_text(
     if _MARKDOWN.search(body):
         verdict.add("not_plain_text", _MARKDOWN.search(body).group(0).strip())      # type: ignore[union-attr]
 
-    # numbers and dates
+    # numbers and dates (numeric equivalence accepts e.g. "60,000" for "~60k", while rejecting invented numbers)
     allowed_numbers = numbers_in(source_text) | numbers_in(f"{job.get('company', '')} {job.get('title', '')}")
-    for number in sorted(numbers_in(body) - allowed_numbers):
-        verdict.add("number_not_in_cited_facts", number, "numbers must come from the cited facts")
     known_values = number_values(f"{source_text} {job.get('company', '')} {job.get('title', '')}") | \
         {value for word_value in spelled_values(source_text) for value in (word_value,)}
+    for number in sorted(numbers_in(body) - allowed_numbers):
+        vals = number_values(number)
+        if vals and vals.issubset(known_values):
+            continue
+        verdict.add("number_not_in_cited_facts", number, "numbers must come from the cited facts")
     for value, phrase in spelled_numbers(body):
         if value not in known_values:
             verdict.add("spelled_number_not_in_cited_facts", phrase, "a number written in words must match a cited fact")
@@ -303,8 +306,11 @@ def validate_letter(
     if _MARKDOWN.search(whole):
         verdict.add("not_plain_text", _MARKDOWN.search(whole).group(0).strip())     # type: ignore[union-attr]
 
-    # numbers: by value ("60,000" equals "~60k"); spelled numbers must be known too, or equal the number of cited entries
+    # numbers: facts/profile by value ("60,000" equals "~60k"); company statistics only if verbatim in posting description
+    fact_evidence = f"{facts_text} {profile_text}"
+    fact_values = number_values(fact_evidence) | spelled_values(fact_evidence)
     known_values = number_values(evidence) | spelled_values(evidence)
+    desc_text = job.get("description", "")
     cited_entries = {facts[fid].entry or fid for fid in known if facts[fid].kind in {"project_bullet", "experience_bullet", "project",
                                                                                     "experience", "user_project", "user_experience"}}
     entry_count = float(len(cited_entries))
@@ -316,8 +322,17 @@ def validate_letter(
             continue
         suffix = (match.group(2) or "").lower()
         value = value * 1000 if suffix == "k" else value * 1_000_000 if suffix == "m" else value
-        if value not in known_values and value > 1:
+        if value <= 1:
+            continue
+        if value in fact_values:
+            continue
+        verbatim_token = match.group(1).strip()
+        if verbatim_token and re.search(rf"(?:^|\D){re.escape(verbatim_token)}(?:$|\D)", desc_text):
+            continue
+        if value not in known_values:
             verdict.add("number_not_in_evidence", match.group(0).strip(), "numbers must come from the cited facts or the posting")
+        else:
+            verdict.add("number_not_in_evidence", match.group(0).strip(), "company statistics must appear verbatim in the posting")
     for value, phrase in spelled_numbers(body):
         if value not in known_values and value != entry_count:
             verdict.add("spelled_number_not_in_evidence", phrase, "a number written in words must match the facts or the posting")

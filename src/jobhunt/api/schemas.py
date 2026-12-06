@@ -607,6 +607,7 @@ class GeminiBillingHealth(BaseModel):
     status: str                  # ok | billing | quota
     label: str                   # "OK" | "billing error (402) since <date>" | ...
     message: str
+    billing_kind: str | None = None
     since: str | None = None
     last_seen_at: str | None = None
     recent_error_24h: bool = False

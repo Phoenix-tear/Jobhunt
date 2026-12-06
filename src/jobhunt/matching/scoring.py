@@ -28,7 +28,8 @@ from typing import Any
 from jobhunt.config import Config
 from jobhunt.matching.budget import BudgetGuard, UsageLedger, estimate_cost, estimate_tokens
 from jobhunt.matching.eligibility import required_flags
-from jobhunt.matching.gemini import GeminiAuthError, GeminiClient, GeminiError, GeminiQuotaError
+from jobhunt.matching.gemini import GeminiAuthError, GeminiBillingError, GeminiClient, GeminiError, GeminiQuotaError, is_billing_error
+from jobhunt.matching.gemini_status import billing_probe_gate, is_quota_error, record_gemini_outcome
 from jobhunt.matching.compact import (
     COMPACT_FIT_SCHEMA, COMPACT_PROMPT_VERSION, COMPACT_SCORE_SYSTEM, CompactFit, compact_description, load_cards,
 )
@@ -412,10 +413,16 @@ def _run_wave(
     connection: sqlite3.Connection, config: Config, client: GeminiClient, ledger: UsageLedger, guard: BudgetGuard,
     stats: ScoreRunStats, clock: Clock, calls: list[PlannedCall], workers: int,
 ) -> None:
-    for start in range(0, len(calls), workers):
+    allowed, billing_active, cooldown_reason = billing_probe_gate(connection, now=clock())
+    if not allowed:
+        stats.stopped_reason = cooldown_reason
+        return
+    idx = 0
+    while idx < len(calls):
         if stats.stopped_reason:
             return
-        wave = calls[start:start + workers]
+        wave_size = 1 if billing_active else workers
+        wave = calls[idx:idx + wave_size]
         estimate = sum(call.estimated_usd for call in wave)
         decision = guard.check_generate(estimate)
         if not decision:
@@ -431,8 +438,17 @@ def _run_wave(
             outcomes = list(pool.map(lambda call: _execute(client, config, call), wave))
         for call, outcome in zip(wave, outcomes, strict=True):
             _apply(connection, config, ledger, stats, clock, call, outcome)
-            if isinstance(outcome.error, (GeminiQuotaError, GeminiAuthError)):
+            if outcome.error is not None and (
+                isinstance(outcome.error, (GeminiQuotaError, GeminiAuthError, GeminiBillingError))
+                or is_billing_error(outcome.error)
+                or is_quota_error(outcome.error)
+            ):
+                record_gemini_outcome(connection, ok=False, error=outcome.error, now=clock(), probe_attempted=True)
+                connection.commit()
                 stats.stopped_reason = f"{type(outcome.error).__name__}: {outcome.error}"
+        idx += len(wave)
+        if billing_active and not stats.stopped_reason:
+            billing_active = billing_probe_gate(connection, now=clock())[1]
 
 
 @dataclass
@@ -826,6 +842,10 @@ def submit_score_batch(connection: sqlite3.Connection, config: Config, client: G
     if not decision:
         stats.message = f"budget: {decision.reason}"
         return stats
+    allowed, _, cooldown_reason = billing_probe_gate(connection, now=clock())
+    if not allowed:
+        stats.message = cooldown_reason
+        return stats
     compact = config.scoring.prompt_style == "compact"
     schema = COMPACT_FIT_SCHEMA if compact else FIT_SCHEMA
     items = []
@@ -833,7 +853,14 @@ def submit_score_batch(connection: sqlite3.Connection, config: Config, client: G
         body = build_generate_body(call.system, call.user, schema, config.models.score_thinking,
                                    config.scoring.max_output_tokens_score, 0.0)
         items.append((f"job-{call.job_id}", body))
-    name = client.submit_batch(models.score, items, display_name=f"jobhunt-score-{today.isoformat()}")
+    try:
+        name = client.submit_batch(models.score, items, display_name=f"jobhunt-score-{today.isoformat()}")
+    except GeminiError as error:
+        record_gemini_outcome(connection, ok=False, error=error, now=clock(), probe_attempted=True)
+        connection.commit()
+        stats.message = f"{type(error).__name__}: {str(error)[:180]}"
+        return stats
+    record_gemini_outcome(connection, ok=True, now=clock())
     meta = [{"key": f"job-{c.job_id}", "job_id": c.job_id, "title": c.title, "company": c.company,
              "input_hash": c.input_hash, "description_hash": c.description_hash, "profile_hash": c.profile_hash,
              "prompt_version": c.prompt_version, "injection": c.injection_suspected, "estimated_usd": c.estimated_usd}

@@ -308,6 +308,12 @@ def build_parser() -> argparse.ArgumentParser:
     cmp.add_argument("--before", type=Path, required=True, help="before snapshot directory")
     cmp.add_argument("--after", type=Path, required=True, help="after snapshot directory")
 
+    smoke = subcommands.add_parser(
+        "live-smoke",
+        help="run capped end-to-end live Gemini smoke test across all 7 features (purpose: experiment)",
+    )
+    smoke.add_argument("--cap-usd", type=float, default=0.40, metavar="USD", help="hard spend cap in USD (default: 0.40)")
+
     subcommands.add_parser(
         "profile-import-legacy",
         help="generate data/profile/profile.yaml from current hardcoded parameters and files (DB backup first)",
@@ -828,6 +834,10 @@ def _command_score(arguments: argparse.Namespace, config: Config) -> int:
                     submitted = submit_score_batch(connection, config, client, ledger, guard, k=arguments.k)
                     print(submitted.message)
         except GeminiError as error:
+            from jobhunt.matching.gemini_status import record_gemini_outcome
+
+            record_gemini_outcome(connection, ok=False, error=error, probe_attempted=True)
+            connection.commit()
             logger.error("%s", error)
             connection.close()
             return 2
@@ -861,6 +871,10 @@ def _command_score(arguments: argparse.Namespace, config: Config) -> int:
             stats = run_score(connection, config, client, ledger, guard, k=arguments.k,
                               workplace_only=arguments.workplace_only)
     except GeminiError as error:
+        from jobhunt.matching.gemini_status import record_gemini_outcome
+
+        record_gemini_outcome(connection, ok=False, error=error, probe_attempted=True)
+        connection.commit()
         logger.error("%s", error)
         connection.close()
         return 2
@@ -1819,6 +1833,24 @@ def _command_morning_check(arguments: argparse.Namespace, config: Config) -> int
         connection.close()
 
 
+def _command_live_smoke(arguments: argparse.Namespace, config: Config) -> int:
+    from jobhunt.matching.live_smoke import run_live_smoke
+
+    connection = open_database(config)
+    try:
+        report = run_live_smoke(connection, config, cap_usd=float(arguments.cap_usd))
+    finally:
+        connection.close()
+    for s in report.steps:
+        status = "PASS" if s.passed else "FAIL"
+        prob = f" | problems: {'; '.join(s.problems)}" if s.problems else ""
+        print(f"[{status}] Step {s.step} ({s.name}): {s.input_tokens}+{s.output_tokens} tok, ${s.cost_usd:.5f} - {s.summary}{prob}")
+    if report.aborted_reason:
+        print(f"ABORTED: {report.aborted_reason}")
+    print(f"Total tokens={report.total_input_tokens}+{report.total_output_tokens}, cost=${report.total_cost_usd:.5f} / ${report.cap_usd:.2f}")
+    return 0 if report.all_passed else 1
+
+
 _COMMANDS = {
     "init-db": _command_init_db,
     "ingest": _command_ingest,
@@ -1865,6 +1897,7 @@ _COMMANDS = {
     "eval-run": _command_eval_run,
     "golden-snapshot": _command_golden_snapshot,
     "golden-compare": _command_golden_compare,
+    "live-smoke": _command_live_smoke,
     "profile-import-legacy": _command_profile_import_legacy,
     "doctor": _command_doctor,
     "feedback-template": _command_feedback_template,

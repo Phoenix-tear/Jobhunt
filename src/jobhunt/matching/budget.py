@@ -94,22 +94,31 @@ class UsageSummary:
 
 
 class UsageLedger:
-    def __init__(self, connection: sqlite3.Connection, pricing: PricingSettings, *, clock: Clock = utc_now) -> None:
+    def __init__(
+        self,
+        connection: sqlite3.Connection,
+        pricing: PricingSettings,
+        *,
+        clock: Clock = utc_now,
+        purpose_override: str | None = None,
+    ) -> None:
         self._connection = connection
         self._pricing = pricing
         self._clock = clock
+        self._purpose_override = purpose_override
 
     def record(
         self, model: str, purpose: str, *, input_tokens: int, output_tokens: int = 0, price_factor: float = 1.0,
         calls: int = 1, items: int = 1, note: str | None = None,
     ) -> float:
         now = self._clock()
+        actual_purpose = self._purpose_override or purpose
         cost = estimate_cost(self._pricing, model, input_tokens, output_tokens, now.date()) * price_factor
         self._connection.execute(
             """INSERT INTO llm_usage (created_at, day, model, purpose, calls, items, input_tokens, output_tokens,
                                       estimated_usd, note)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (to_iso(now), now.date().isoformat(), model, purpose, calls, items, input_tokens, output_tokens,
+            (to_iso(now), now.date().isoformat(), model, actual_purpose, calls, items, input_tokens, output_tokens,
              cost, note),
         )
         if not model.startswith("ollama:") and calls > 0:

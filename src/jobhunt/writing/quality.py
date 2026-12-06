@@ -20,13 +20,19 @@ REPEATED_PHRASE_LIMIT = 3          # a three-word phrase used this many times or
 CONSECUTIVE_OPENER_LIMIT = 3
 
 CLICHES = (
-    "passionate", "thrilled", "excited to leverage", "dynamic", "fast-paced", "fast paced", "leverage", "synergy",
+    "passionate", "passionate about", "thrilled", "excited to leverage", "excited to apply", "i am excited to apply",
+    "i'm excited to apply", "dynamic", "dynamic team", "fast-paced", "fast paced", "leverage", "synergy",
     "team player", "hard-working", "hardworking", "results-driven", "go-getter", "think outside the box",
     "cutting-edge", "proven track record", "self-starter", "rockstar", "ninja", "game-changer", "perfect fit",
+    "great fit", "would be a great fit", "i believe i would be a great fit", "make a great fit",
     "ideal candidate", "unique opportunity", "i am excited", "i'm excited", "i am eager", "dream job",
+    "i would welcome the opportunity", "my background fits",
+    "align with the company's focus", "aligns with the company's focus",
+    "directly align with the company's focus", "directly aligns with the company's focus",
 )
 FILLER_OPENERS = (
-    "i am writing in", "i would like to take this opportunity", "with great enthusiasm",
+    "i am writing to apply", "i'm writing to apply", "i am writing regarding", "i am writing in",
+    "i would like to take this opportunity", "with great enthusiasm",
     "it is with great", "to whom it may concern", "i am delighted to", "please accept this letter",
     "i am pleased to apply", "allow me to introduce",
 )
@@ -52,6 +58,7 @@ _VERBS = frozenset("""am is are was were be been being have has had do does did 
     welcome welcomes appreciate appreciates thank thanks hope hopes discuss discussed explain explained expect expects
     study studying studied graduate graduating complete completed start started finish finished plan planned review
     reviewed debug debugged document documented maintain maintained monitor monitored scale scaled secure secured finds routes uses runs gets takes gives keeps lets turns sends returns reads writes checks
+    align aligns aligned bridge bridges connect connects drive drives enable enables focus focuses highlight highlights power powers reflect reflects streamline streamlines translate translates
     stores tracks limits blocks caches serves handles reaches covers calls lists sorts groups ranks maps rises falls grows
     drops matters wins fails passes holds sits stands feels seems becomes remains exists appears happens works builds""".split())
 _SUBJECTS = frozenset({"i", "we", "you", "they", "he", "she", "it"})
@@ -124,8 +131,30 @@ def _has_verb(sentence: str) -> bool:
     return False
 
 
+_REDUNDANT_EXPECTED = re.compile(
+    r"\b(?:graduat(?:ing|e|ed)|graduation)\s+(?:in|on|by)\s+expected\s+(?:[a-z]+\s+)?\d{4}\b|\bexpected\s+expected\b",
+    re.IGNORECASE,
+)
+_SLOGAN_PATTERNS = re.compile(
+    r"(?i)\b(?:in a landscape where|humans and ai\b|people and automation\b|empower developers\b|sweat the small details)\b"
+)
+
+
+def _posting_runs(sentence: str, posting: str, min_run: int) -> bool:
+    if not posting or not sentence:
+        return False
+    s_words = re.findall(r"[a-z0-9]+", sentence.lower().replace("\u2019", "'"))
+    p_words = re.findall(r"[a-z0-9]+", posting.lower().replace("\u2019", "'"))
+    if len(s_words) < min_run or len(p_words) < min_run:
+        return False
+    p_ngrams = {tuple(p_words[i:i + min_run]) for i in range(len(p_words) - min_run + 1)}
+    return any(tuple(s_words[i:i + min_run]) in p_ngrams for i in range(len(s_words) - min_run + 1))
+
+
 def check_quality(text: str, *, kind: str = "cover_letter", min_words: int | None = None,
-                  max_words: int | None = None, extra_banned: tuple[str, ...] = ()) -> QualityReport:
+                  max_words: int | None = None, extra_banned: tuple[str, ...] = (),
+                  posting: str = "", facts: tuple[str, ...] | list[str] = (),
+                  profile_text: str = "") -> QualityReport:
     """Run every check and collect warnings. Empty text is one warning."""
     report = QualityReport()
     body = text.strip()
@@ -218,6 +247,46 @@ def check_quality(text: str, *, kind: str = "cover_letter", min_words: int | Non
     for phrase in FILLER_OPENERS:
         if lowered.startswith(phrase) or any(s.lower().startswith(phrase) for s in sentences):
             report.add("filler_opener", phrase)
+
+    # closing & redundant graduation template checks (v21)
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", body) if p.strip()]
+    if paragraphs:
+        last_sents = split_sentences(paragraphs[-1])
+        if len(last_sents) == 1 and "thank you for your consideration" in last_sents[0].lower():
+            report.add("filler_closer", "thank you for your consideration (sole closing sentence)")
+    exp_match = _REDUNDANT_EXPECTED.search(body)
+    if exp_match:
+        report.add("redundant_expected_graduation", exp_match.group(0))
+
+    # standalone company-only paragraph check & per-paragraph candidate-fact tie (v21)
+    fact_tokens: set[str] = set()
+    if facts or profile_text:
+        for raw_f in (*facts, profile_text):
+            for tok in re.findall(r"[A-Za-z0-9+#.]{3,}", str(raw_f).lower()):
+                if tok not in _STOP and tok not in {"expected", "degree", "university", "graduation"}:
+                    fact_tokens.add(tok)
+    for para in paragraphs:
+        para_sents = split_sentences(para)
+        has_first_person = bool(re.search(r"\b(?:i|my|me)\b", para.lower()))
+        para_tokens = {tok for tok in re.findall(r"[A-Za-z0-9+#.]{3,}", para.lower()) if tok not in _STOP}
+        if not has_first_person and len(para_sents) >= 2 and re.search(
+            r"(?i)\b(?:the company|the platform|organizations|enterprise|team|customers)\b", para
+        ):
+            report.add("paragraph_without_fact", " ".join(para.split()[:14]))
+        elif fact_tokens and len(para_sents) >= 2 and not (para_tokens & fact_tokens):
+            report.add("paragraph_without_fact", " ".join(para.split()[:14]))
+
+    # posting overlap & marketing-slogan echo check (v21)
+    if posting.strip():
+        for sentence in sentences:
+            if _posting_runs(sentence, posting, 8):
+                report.add("copied_run_from_posting", " ".join(sentence.split()[:12]))
+            elif _SLOGAN_PATTERNS.search(sentence) and (_posting_runs(sentence, posting, 3) or not re.search(r"\d", sentence)):
+                report.add("posting_marketing_copy", " ".join(sentence.split()[:12]))
+            elif _posting_runs(sentence, posting, 4) and not (
+                fact_tokens and ({t for t in re.findall(r"[A-Za-z0-9+#.]{4,}", sentence.lower())} & fact_tokens)
+            ):
+                report.add("posting_marketing_copy", " ".join(sentence.split()[:12]))
     _ = kind
     return report
 

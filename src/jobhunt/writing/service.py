@@ -116,21 +116,40 @@ def candidate_name(tailor: Tailor) -> str:
     if doc is None:
         return "Applicant"
     for line in re.split(r"\\\\|\n", doc.header):
-        text = plain(line).strip()
-        if text and "@" not in text and not re.search(r"\d{5,}", text) and len(text) < 60:
+        stripped = line.lstrip()
+        if not stripped or stripped.startswith("%"):
+            continue
+        cleaned = re.sub(r"\\(?:begin|end|[vh]space\*?|setlength|centering|noindent)\b(?:\{[^}]*\}){0,2}", " ", stripped)
+        text = plain(cleaned).strip()
+        if (
+            text
+            and re.search(r"[A-Za-z]{2,}", text)
+            and not text.startswith("%")
+            and "@" not in text
+            and not re.search(r"\d{5,}", text)
+            and len(text) < 60
+        ):
             return text.title() if text.isupper() else text
     return "Applicant"
 
 
 def profile_basics(facts: dict[str, TexFact], profile: Any | None = None) -> str:
-    """Degree, university and expected graduation from the ticked education facts (what a letter may state about me)."""
-    labels = {"degree": "degree", "school": "university", "dates": "expected graduation"}
+    """Degree, university and graduation target from ticked education facts (normalised without redundant 'Expected')."""
+    from jobhunt.writing.letter import format_graduation_phrase, format_graduation_value
+
+    labels = {"degree": "degree", "school": "university", "dates": "graduation"}
     lines = []
     for fact in facts.values():
         if fact.kind == "education":
             head, _, rest = fact.text.partition(":")
-            if head.strip().lower() in labels and rest.strip():
-                lines.append(f"- {labels[head.strip().lower()]}: {rest.strip()}")
+            key = head.strip().lower()
+            if key in labels and rest.strip():
+                val = format_graduation_value(rest.strip()) if key == "dates" else rest.strip()
+                lines.append(f"- {labels[key]}: {val}")
+                if key == "dates":
+                    phrase = format_graduation_phrase(rest.strip())
+                    if phrase:
+                        lines.append(f"- graduation phrase: {phrase}")
     if not lines:
         from jobhunt.profile import get_profile
 
@@ -142,14 +161,14 @@ def profile_basics(facts: dict[str, TexFact], profile: Any | None = None) -> str
             if getattr(edu, "institution", None):
                 lines.append(f"- university: {edu.institution}")
             if getattr(edu, "graduation_year", None):
-                lines.append(f"- expected graduation: {edu.graduation_year}")
+                lines.append(f"- graduation: {format_graduation_value(edu.graduation_year)}")
         elif p and getattr(p.person, "degree", None):
             if p.person.degree:
                 lines.append(f"- degree: {p.person.degree}")
             if getattr(p.person, "institution", None):
                 lines.append(f"- university: {p.person.institution}")
             if getattr(p.person, "graduation_year", None):
-                lines.append(f"- expected graduation: {p.person.graduation_year}")
+                lines.append(f"- graduation: {format_graduation_value(p.person.graduation_year)}")
     return "\n".join(lines)
 
 
@@ -188,14 +207,14 @@ class WritingService:
 
     # -- public ----------------------------------------------------------------------------------
 
-    def cover_letter(self, job_id: int, *, regenerate: bool = False) -> WritingResult:
-        return self._write(job_id, "cover_letter", None, regenerate)
+    def cover_letter(self, job_id: int, *, regenerate: bool = False, store: bool = True) -> WritingResult:
+        return self._write(job_id, "cover_letter", None, regenerate, store=store)
 
-    def answer(self, job_id: int, question: str, *, regenerate: bool = False) -> WritingResult:
+    def answer(self, job_id: int, question: str, *, regenerate: bool = False, store: bool = True) -> WritingResult:
         question = " ".join(question.replace("\x00", "").split())[:MAX_QUESTION_CHARS]
         if len(question) < 5:
             raise ValueError("write the application question first")
-        return self._write(job_id, "answer", question, regenerate)
+        return self._write(job_id, "answer", question, regenerate, store=store)
 
     def versions(self, job_id: int) -> list[WritingResult]:
         rows = self.connection.execute(
@@ -204,12 +223,12 @@ class WritingService:
 
     # -- core ------------------------------------------------------------------------------------
 
-    def _write(self, job_id: int, kind: str, question: str | None, regenerate: bool) -> WritingResult:
+    def _write(self, job_id: int, kind: str, question: str | None, regenerate: bool, *, store: bool = True) -> WritingResult:
         if self.config.writing.pipeline == "staged":
-            return self._write_staged(job_id, kind, question, regenerate)
-        return self._write_single(job_id, kind, question, regenerate)
+            return self._write_staged(job_id, kind, question, regenerate, store=store)
+        return self._write_single(job_id, kind, question, regenerate, store=store)
 
-    def _write_single(self, job_id: int, kind: str, question: str | None, regenerate: bool) -> WritingResult:
+    def _write_single(self, job_id: int, kind: str, question: str | None, regenerate: bool, *, store: bool = True) -> WritingResult:
         """The v1 one-call writer (`writing.pipeline: single`)."""
         settings = self.config.writing
         job = job_from_db(self.connection, job_id)
@@ -247,46 +266,58 @@ class WritingService:
         if not model:
             message = "no model configured (GEMINI_API_KEY missing or tailoring.llm_enabled is false)"
         else:
-            prompt = self._prompt(job, facts, kind, question, lower, upper)
-            used = [model]
-            fallback = self.config.tailoring.fallback_model
-            if fallback and fallback != model:
-                used.append(fallback)
-            for index, name in enumerate(used):
-                estimate = estimate_cost(self.config.pricing, name, estimate_tokens(SYSTEM) + estimate_tokens(prompt),
-                                         settings.max_output_tokens, utc_now().date())
-                if self.tailor.guard is not None:
-                    decision = self.tailor.guard.check_generate(estimate, interactive=True)
-                    if not decision:
-                        message = f"over budget: {decision.reason}"
-                        break
-                client = self.tailor.client if index == 0 else (self.tailor.fallback_client or self.tailor.client)
-                thinking = None if name.startswith(("gemini-2.5", "claude")) else self.config.models.score_thinking
-                try:
-                    answer = client.generate_json(
-                        name, system_instruction=SYSTEM, user_text=prompt, response_schema=WRITING_SCHEMA,
-                        thinking_level=thinking, max_output_tokens=settings.max_output_tokens, temperature=0.3)
-                except GeminiError as error:
-                    from jobhunt.matching.gemini_status import record_gemini_outcome
-                    record_gemini_outcome(self.connection, ok=False, error=error)
-                    message += f"{name} failed ({str(error)[:80]}); "
-                    continue
-                spent_in += answer.input_tokens
-                spent_out += answer.output_tokens
-                if self.tailor.ledger is not None:
-                    cost += self.tailor.ledger.record(name, kind, input_tokens=answer.input_tokens,
-                                                      output_tokens=answer.output_tokens, note=f"{kind} job {job_id}")
-                    self.connection.commit()
-                try:
-                    data = json.loads(answer.text)
-                    text = str(data.get("text", "")).strip()
-                    cited = [str(c) for c in data.get("cited_fact_ids", []) if isinstance(c, str)]
-                    refusal_from_model = str(data.get("refusal", "")).strip()
-                except (ValueError, AttributeError):
-                    message += f"{name} returned invalid JSON; "
-                    continue
-                used_model = name
-                break
+            from jobhunt.matching.gemini import is_billing_error
+            from jobhunt.matching.gemini_status import billing_probe_gate, is_quota_error, record_gemini_outcome
+
+            allowed, _, cooldown_reason = billing_probe_gate(self.connection)
+            if not allowed:
+                message = cooldown_reason
+            else:
+                prompt = self._prompt(job, facts, kind, question, lower, upper)
+                used = [model]
+                fallback = self.config.tailoring.fallback_model
+                if fallback and fallback != model:
+                    used.append(fallback)
+                for index, name in enumerate(used):
+                    estimate = estimate_cost(self.config.pricing, name, estimate_tokens(SYSTEM) + estimate_tokens(prompt),
+                                             settings.max_output_tokens, utc_now().date())
+                    if self.tailor.guard is not None:
+                        decision = self.tailor.guard.check_generate(estimate, interactive=True)
+                        if not decision:
+                            message = f"over budget: {decision.reason}"
+                            break
+                    client = self.tailor.client if index == 0 else (self.tailor.fallback_client or self.tailor.client)
+                    thinking = None if name.startswith(("gemini-2.5", "claude")) else self.config.models.score_thinking
+                    try:
+                        answer = client.generate_json(
+                            name, system_instruction=SYSTEM, user_text=prompt, response_schema=WRITING_SCHEMA,
+                            thinking_level=thinking, max_output_tokens=settings.max_output_tokens, temperature=0.3)
+                    except GeminiError as error:
+                        record_gemini_outcome(self.connection, ok=False, error=error, probe_attempted=True)
+                        self.connection.commit()
+                        message += f"{name} failed ({str(error)[:80]}); "
+                        if not name.startswith("claude") and (is_billing_error(error) or is_quota_error(error)):
+                            break
+                        continue
+                    spent_in += answer.input_tokens
+                    spent_out += answer.output_tokens
+                    if self.tailor.ledger is not None:
+                        cost += self.tailor.ledger.record(name, kind, input_tokens=answer.input_tokens,
+                                                          output_tokens=answer.output_tokens, note=f"{kind} job {job_id}")
+                        self.connection.commit()
+                    else:
+                        record_gemini_outcome(self.connection, ok=True)
+                        self.connection.commit()
+                    try:
+                        data = json.loads(answer.text)
+                        text = str(data.get("text", "")).strip()
+                        cited = [str(c) for c in data.get("cited_fact_ids", []) if isinstance(c, str)]
+                        refusal_from_model = str(data.get("refusal", "")).strip()
+                    except (ValueError, AttributeError):
+                        message += f"{name} returned invalid JSON; "
+                        continue
+                    used_model = name
+                    break
         result.model = used_model or model
         result.input_tokens, result.output_tokens, result.cost_usd = spent_in, spent_out, cost
 
@@ -316,7 +347,8 @@ class WritingService:
                                      "note": "refusal message, no claims made"}
         result.words = word_count(result.text)
         result.message = message.strip()
-        self._store(result, key)
+        if store:
+            self._store(result, key)
         return result
 
     # -- staged pipeline: plan -> write -> edit ------------------------------------------------------
@@ -360,7 +392,7 @@ class WritingService:
                 "interactive_remaining": max(0, limit - used), "blocked_reason": blocked, "model": write_model,
                 "plan_model": plan_model, "pipeline": settings.pipeline, "voice_samples": self.voice().present}
 
-    def _write_staged(self, job_id: int, kind: str, question: str | None, regenerate: bool) -> WritingResult:
+    def _write_staged(self, job_id: int, kind: str, question: str | None, regenerate: bool, *, store: bool = True) -> WritingResult:
         settings = self.config.writing
         job = job_from_db(self.connection, job_id)
         facts = usable_facts(self.tailor)
@@ -415,7 +447,8 @@ class WritingService:
         run.finish()
         result.words = word_count(result.text)
         result.message = run.message()
-        self._store(result, key)
+        if store:
+            self._store(result, key)
         return result
 
     def _plan_prompt(self, job: Any, facts: dict[str, TexFact], lower: int, upper: int) -> str:

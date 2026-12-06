@@ -47,7 +47,7 @@ BODY = (
     "added rate limiting, which taught me to think about safety and reliability early. That habit matters when people must trust an assistant.\n\n"
     "The posting describes a team that wants robots to be easier to program, and that is a goal I would like to support. Careful "
     "evaluation habits and a willingness to ship small, tested pieces of work are what I would bring.\n\n"
-    "Thank you for your time. I would welcome the opportunity to discuss how I could contribute to the AI Engineer role at Acme Robotics."
+    "Thank you for your time. Let's discuss how my evaluation and retrieval systems can contribute to the AI Engineer role at Acme Robotics."
 )
 LETTER = f"{GREETING}\n\n{BODY}\n\nSincerely,\n[Your Name]"
 

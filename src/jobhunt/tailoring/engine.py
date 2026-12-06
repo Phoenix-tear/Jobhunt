@@ -867,6 +867,14 @@ class Tailor:
         models = [self._model_name()]
         if settings.fallback_model and settings.fallback_model != models[0]:
             models.append(settings.fallback_model)
+        from jobhunt.matching.gemini import is_billing_error
+        from jobhunt.matching.gemini_status import billing_probe_gate, is_quota_error, record_gemini_outcome
+
+        status_conn = self.ledger._connection if self.ledger is not None else self.connection
+        allowed, _, cooldown_reason = billing_probe_gate(status_conn, now=self.clock())
+        if not allowed:
+            return {}, 0, 0, 0.0, f"{cooldown_reason}; used the free deterministic path", ""
+
         tokens_in = tokens_out = 0
         cost = 0.0
         note = ""
@@ -885,16 +893,18 @@ class Tailor:
                     model, system_instruction=ADVICE_SYSTEM, user_text=user, response_schema=ADVICE_SCHEMA,
                     thinking_level=thinking, max_output_tokens=settings.max_output_tokens, temperature=0.0)
             except GeminiError as error:
-                if self.ledger is not None:
-                    from jobhunt.matching.gemini_status import record_gemini_outcome
-                    record_gemini_outcome(self.ledger._connection, ok=False, error=error, now=self.clock())
+                record_gemini_outcome(status_conn, ok=False, error=error, now=self.clock(), probe_attempted=True)
                 note += f"{model} failed ({str(error)[:200]}); "
+                if not model.startswith("claude") and is_billing_error(error):
+                    break
                 continue
             tokens_in += answer.input_tokens
             tokens_out += answer.output_tokens
             if self.ledger is not None:
                 cost += self.ledger.record(model, "tailor", input_tokens=answer.input_tokens,
                                            output_tokens=answer.output_tokens, note=f"job {job.job_id}")
+            else:
+                record_gemini_outcome(status_conn, ok=True, now=self.clock())
             try:
                 data = json.loads(answer.text)
             except ValueError:

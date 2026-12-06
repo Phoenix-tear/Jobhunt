@@ -423,11 +423,12 @@ class SystemDoctor:
                     message=f"Found in {resolved.source} but could not verify online",
                 )
         if billing.status != "ok":
+            detail_part = f" Google said: {billing.detail}" if billing.detail else ""
             return DoctorCheck(
                 id="gemini_key",
                 name="Gemini API Key",
                 status="warn",
-                message=f"Found in {resolved.source} (key ends in ...{last4}); {billing.label}",
+                message=f"Found in {resolved.source} (key ends in ...{last4}); {billing.label}.{detail_part}",
                 hint=billing.message,
             )
         return DoctorCheck(

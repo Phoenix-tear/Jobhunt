@@ -127,8 +127,11 @@ def test_tracker_follow_ups_interviews_and_approved_resumes(client: TestClient, 
 
 
 def test_counts_per_source_today(client: TestClient, db: sqlite3.Connection) -> None:
-    relevant(db, "A", sources=[("greenhouse", "https://boards.greenhouse.io/a/jobs/1")])
-    relevant(db, "B", sources=[("lever", "https://jobs.lever.co/b/1")])
+    local_noon = to_iso(
+        datetime.now().astimezone().replace(hour=12, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+    )
+    relevant(db, "A", sources=[("greenhouse", "https://boards.greenhouse.io/a/jobs/1")], first_seen_at=local_noon)
+    relevant(db, "B", sources=[("lever", "https://jobs.lever.co/b/1")], first_seen_at=local_noon)
     relevant(db, "C", sources=[("lever", "https://jobs.lever.co/c/1")], first_seen_at="2026-01-01T00:00:00Z")
     sources = {row["source"]: row for row in client.get("/api/today").json()["sources"]}
     assert sources["greenhouse"]["new_today"] == 1 and sources["lever"]["new_today"] == 1

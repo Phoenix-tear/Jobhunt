@@ -103,11 +103,16 @@ DETAIL WRITE-UP:
         "required": ["candidates"],
     }
 
+    thinking_level = None if model.startswith(("gemini-2.5", "claude")) else ("low" if model.startswith("gemini-3.8") else "minimal")
+    thinking_budget = 0 if model.startswith("gemini-2.5-flash") else (1024 if model.startswith("gemini-2.5-pro") else None)
     raw_result = gemini_client.generate_json(
         model=model,
         system_instruction=SUGGEST_FACTS_SYSTEM,
         user_text=user_prompt,
         response_schema=response_schema,
+        thinking_level=thinking_level,
+        max_output_tokens=4096,
+        thinking_budget=thinking_budget,
     )
 
     content = raw_result.text if hasattr(raw_result, "text") else str(raw_result)

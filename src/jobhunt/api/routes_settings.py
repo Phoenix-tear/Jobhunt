@@ -133,12 +133,15 @@ def update_settings(body: SettingsUpdateRequest, config: ConfigDep) -> dict[str,
 
 
 @router.get("/secrets-status")
-def get_secrets_status(config: ConfigDep) -> dict[str, Any]:
-    """Masked key status read from disk on every call (never cached): source label, last 4, shadowed keys."""
+def get_secrets_status(config: ConfigDep, db: ReadDb) -> dict[str, Any]:
+    """Masked key status read from disk on every call (never cached): source label, last 4, shadowed keys, billing."""
+    from jobhunt.matching.gemini_status import get_gemini_billing_status
+
     gmail_token_file = get_secrets_dir(config.project_root) / "token.json"
     return {
         "gemini_key": gemini_key_status(config.project_root),
         "gmail_token": {"present": gmail_token_file.is_file() and gmail_token_file.stat().st_size > 0},
+        "gemini_billing": get_gemini_billing_status(db, config).as_dict(),
     }
 
 
@@ -247,19 +250,33 @@ def gemini_ping_estimate(config: ConfigDep) -> dict[str, Any]:
     return _ping_estimate(config)
 
 
-@router.post("/gemini-ping")
-def gemini_ping(request: Request, config: ConfigDep, db: WriteDb) -> dict[str, Any]:
-    """Optional: one tiny `generateContent` call through the budget guard, recorded in the usage ledger."""
+def _run_gemini_probe(
+    request: Request, config: Any, db: sqlite3.Connection, *, purpose: str = "experiment", note: str = "settings test request"
+) -> dict[str, Any]:
+    from jobhunt.matching.gemini_status import get_gemini_billing_status, record_gemini_outcome
+
     estimate = _ping_estimate(config)
     key = get_gemini_key(config.project_root)
     if not key:
-        return {"ok": False, "code": "no_key", "message": "No Gemini key is saved yet.", "estimate": estimate}
+        return {
+            "ok": False, "code": "no_key", "message": "No Gemini key is saved yet.",
+            "detail": None, "estimate": estimate,
+            "billing": get_gemini_billing_status(db, config).as_dict(),
+        }
     if getattr(request.app.state, "demo_mode", False):
-        return {"ok": True, "code": "ok", "message": "Demo mode: simulated successful test request.", "estimate": estimate}
+        return {
+            "ok": True, "code": "ok", "message": "Demo mode: simulated successful test request.",
+            "detail": None, "estimate": estimate,
+            "billing": get_gemini_billing_status(db, config).as_dict(),
+        }
     ledger = UsageLedger(db, config.pricing)
     decision = BudgetGuard(ledger, config.budget).check_generate(estimate["estimated_usd"], interactive=True)
     if not decision:
-        return {"ok": False, "code": "budget", "message": f"Not sent: {decision.reason}", "estimate": estimate}
+        return {
+            "ok": False, "code": "budget", "message": f"Not sent: {decision.reason}",
+            "detail": None, "estimate": estimate,
+            "billing": get_gemini_billing_status(db, config).as_dict(),
+        }
     transport = getattr(request.app.state, "test_gemini_transport", None)
     model = estimate["model"]
     try:
@@ -270,14 +287,33 @@ def gemini_ping(request: Request, config: ConfigDep, db: WriteDb) -> dict[str, A
                 max_output_tokens=PING_MAX_OUTPUT,
                 thinking_level=None if model.startswith("gemini-2.5") else "minimal")
     except GeminiError as error:
-        from jobhunt.matching.gemini_status import record_gemini_outcome
-        record_gemini_outcome(db, ok=False, error=error)
+        record_gemini_outcome(db, ok=False, error=error, probe_attempted=True)
+        db.commit()
         code, message = explain_gemini_error(error)
-        return {"ok": False, "code": code, "message": message, "estimate": estimate}
-    ledger.record(model, "experiment", input_tokens=answer.input_tokens, output_tokens=answer.output_tokens,
-                  note="settings test request")
-    return {"ok": True, "code": "ok", "message": "Gemini answered the test request.", "estimate": estimate,
-            "input_tokens": answer.input_tokens, "output_tokens": answer.output_tokens}
+        return {
+            "ok": False, "code": code, "message": message, "detail": str(error)[:240],
+            "estimate": estimate, "billing": get_gemini_billing_status(db, config).as_dict(),
+        }
+    ledger.record(model, purpose, input_tokens=answer.input_tokens, output_tokens=answer.output_tokens, note=note)
+    db.commit()
+    return {
+        "ok": True, "code": "ok", "message": "Gemini answered the test request.",
+        "detail": None, "estimate": estimate,
+        "input_tokens": answer.input_tokens, "output_tokens": answer.output_tokens,
+        "billing": get_gemini_billing_status(db, config).as_dict(),
+    }
+
+
+@router.post("/gemini-ping")
+def gemini_ping(request: Request, config: ConfigDep, db: WriteDb) -> dict[str, Any]:
+    """Optional: one tiny `generateContent` call through the budget guard, recorded in the usage ledger."""
+    return _run_gemini_probe(request, config, db, purpose="experiment", note="settings test request")
+
+
+@router.post("/gemini-billing/recheck")
+def recheck_gemini_billing(request: Request, config: ConfigDep, db: WriteDb) -> dict[str, Any]:
+    """Explicit button: run one minimal probe right now and update stored billing status immediately."""
+    return _run_gemini_probe(request, config, db, purpose="probe", note="manual billing re-check")
 
 
 @router.get("/models")

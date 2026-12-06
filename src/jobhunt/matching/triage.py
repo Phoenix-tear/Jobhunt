@@ -24,6 +24,7 @@ from typing import Any
 from jobhunt.config import Config, TriageSettings
 from jobhunt.matching.budget import BudgetGuard, UsageLedger, estimate_cost, estimate_tokens
 from jobhunt.matching.gemini import GeminiClient, GeminiError
+from jobhunt.matching.gemini_status import billing_probe_gate, record_gemini_outcome
 from jobhunt.matching.prompts import sanitize_job_text
 from jobhunt.timeutil import Clock, to_iso, utc_now
 
@@ -497,14 +498,22 @@ def store_verdict(connection: sqlite3.Connection, job_id: int, evidence: Evidenc
          json.dumps(verdict.as_json(), ensure_ascii=False), len(verdict.hallucinated), cost_usd, now))
 
 
-def cached_ids(connection: sqlite3.Connection, hashes: dict[int, str], rubric: str) -> set[int]:
+def cached_ids(
+    connection: sqlite3.Connection,
+    hashes: dict[int, str],
+    rubric: str,
+    *,
+    gemini_only: bool = False,
+) -> set[int]:
     """Job ids whose current evidence already has a verdict for this rubric."""
     if not hashes:
         return set()
+    query = "SELECT 1 FROM job_llm_verdicts WHERE job_id = ? AND content_hash = ? AND rubric_version = ?"
+    if gemini_only:
+        query += " AND (source = 'gemini' OR model LIKE '%gemini%')"
     found: set[int] = set()
     for job_id, content_hash in hashes.items():
-        if connection.execute("SELECT 1 FROM job_llm_verdicts WHERE job_id = ? AND content_hash = ? AND rubric_version = ?",
-                              (job_id, content_hash, rubric)).fetchone():
+        if connection.execute(query, (job_id, content_hash, rubric)).fetchone():
             found.add(job_id)
     return found
 
@@ -610,10 +619,14 @@ class TriageJudge:
         for job_id in job_ids:
             if job_id not in evidences:
                 continue
-            if cached_ids(self._connection, {job_id: evidences[job_id].content_hash}, rubric):
+            if cached_ids(self._connection, {job_id: evidences[job_id].content_hash}, rubric, gemini_only=True):
                 run.cached += 1
             else:
                 todo.append(job_id)
+        allowed, _, cooldown_reason = billing_probe_gate(self._connection, now=self._clock())
+        if not allowed:
+            run.stopped = cooldown_reason
+            return run
         size = max(1, self._settings.jobs_per_call)
         for start in range(0, len(todo), size):
             if run.calls >= max_calls:
@@ -638,6 +651,8 @@ class TriageJudge:
                     response_schema=VERDICT_SCHEMA, thinking_level=self._settings.thinking,
                     max_output_tokens=self._settings.max_output_tokens, temperature=0.0)
             except GeminiError as error:
+                record_gemini_outcome(self._connection, ok=False, error=error, now=self._clock(), probe_attempted=True)
+                self._connection.commit()
                 run.stopped = f"{type(error).__name__}: {str(error)[:150]}"
                 break
             run.calls += 1

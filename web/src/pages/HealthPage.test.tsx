@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Health } from '../api/types'
 import { jsonResponse, mockApi, renderWithProviders } from '../test/utils'
@@ -178,5 +178,34 @@ describe('matching section', () => {
     expect(banner).toHaveTextContent('billing error (402) since 2026-11-07')
     expect(banner).toHaveTextContent('Credits must be added in Google AI Studio or Cloud billing')
     expect(screen.getByTestId('gemini-billing-status')).toHaveTextContent('Gemini billing: billing error (402) since 2026-11-07')
+  })
+
+  it('shows exact Google 403 message and lets user re-check billing on HealthPage', async () => {
+    let fixed = false
+    const api = mockApi({
+      'GET /api/health': () =>
+        healthy({
+          gemini_billing: fixed
+            ? { status: 'ok', label: 'OK', message: 'OK', recent_error_24h: false }
+            : {
+                status: 'billing',
+                label: 'billing error (403) since 2026-12-04',
+                message: 'Billing account has an outstanding balance — pay the outstanding balance at the billing page.',
+                detail: 'models/gemini-3.5-flash-lite: HTTP 403 PERMISSION_DENIED: Your billing account has an outstanding balance.',
+                recent_error_24h: true,
+                recent_code: 403,
+              },
+        }),
+      'POST /api/settings/gemini-billing/recheck': () => {
+        fixed = true
+        return { ok: true, code: 'ok', message: 'Gemini answered the test request.', billing: { status: 'ok', label: 'OK', message: 'OK', recent_error_24h: false } }
+      },
+    })
+    renderWithProviders(<HealthPage />, '/health')
+    const banner = await screen.findByTestId('gemini-billing-banner')
+    expect(banner).toHaveTextContent('Google message: models/gemini-3.5-flash-lite: HTTP 403 PERMISSION_DENIED')
+    fireEvent.click(within(banner).getByRole('button', { name: 'Re-check Gemini billing now' }))
+    await waitFor(() => expect(api.callsTo('POST', '/api/settings/gemini-billing/recheck')).toHaveLength(1))
+    expect(await screen.findByTestId('gemini-billing-status')).toHaveTextContent('Gemini billing: OK')
   })
 })

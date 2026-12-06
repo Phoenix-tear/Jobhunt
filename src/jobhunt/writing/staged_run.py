@@ -105,6 +105,7 @@ class StagedRun:
     company_flag: bool = False
     best: Candidate | None = None
     last_rejected: list[dict[str, str]] = field(default_factory=list)
+    prior_rejections: list[str] = field(default_factory=list)
     last_failure: str = ""
     rounds: int = 0
     logged_ids: set[int] = field(default_factory=set)
@@ -146,6 +147,14 @@ class StagedRun:
             self.blocked = f"cost limit for one click reached (${self.usd_limit:.2f})"
             record["note"] = self.blocked
             return None, record
+        from jobhunt.matching.gemini_status import billing_probe_gate, record_gemini_outcome
+
+        allowed, _, cooldown_reason = billing_probe_gate(service.connection)
+        if not allowed:
+            self.blocked = cooldown_reason
+            record["note"] = cooldown_reason
+            self.note(cooldown_reason)
+            return None, record
         if service.tailor.guard is not None:
             decision = service.tailor.guard.check_generate(
                 estimate_cost(service.config.pricing, name, prompt_tokens, max_tokens, utc_now().date()), interactive=True)
@@ -165,6 +174,8 @@ class StagedRun:
             answer = client.generate_json(name, system_instruction=system, user_text=prompt, response_schema=schema,
                                           thinking_level=thinking, max_output_tokens=max_tokens, temperature=temperature, **extra)
         except GeminiError as error:
+            record_gemini_outcome(service.connection, ok=False, error=error, probe_attempted=True)
+            service.connection.commit()
             record["note"] = f"API error ({str(error)[:80]})"
             self.last_failure = "the model call failed"
             self.note(f"{stage}: {name} failed ({str(error)[:80]})")
@@ -173,6 +184,9 @@ class StagedRun:
         if service.tailor.ledger is not None:
             spent = service.tailor.ledger.record(name, self.kind, input_tokens=answer.input_tokens, output_tokens=answer.output_tokens,
                                                  note=f"{self.kind} {stage} job {self.job.job_id}")
+            service.connection.commit()
+        else:
+            record_gemini_outcome(service.connection, ok=True)
             service.connection.commit()
         self.calls += 1
         self.cost += spent
@@ -227,8 +241,12 @@ class StagedRun:
     def _feedback(self) -> str:
         parts = []
         if self.last_rejected:
-            parts.append("Your previous draft was rejected: " + "; ".join(describe_violation(v) for v in self.last_rejected[:6])
+            latest = [describe_violation(v) for v in self.last_rejected[:6]]
+            parts.append("Your previous draft was rejected: " + "; ".join(latest)
                          + ". Fix exactly that and keep everything else.")
+            earlier = [r for r in self.prior_rejections if r not in latest]
+            if earlier:
+                parts.append("Also avoid earlier mistakes: " + "; ".join(earlier[:4]) + ".")
         elif self.last_failure:
             parts.append(f"Your previous attempt failed because {self.last_failure}. Write the complete letter again, concisely.")
         if self.best is not None and not self.best.quality.ok:
@@ -330,13 +348,15 @@ class StagedRun:
             style = f"\n\n{staged.VOICE_INSTRUCTION}\n<style_reference>\n{self.voice.text}\n</style_reference>"
         extra = f"\n\n{feedback}" if feedback else ""
         task = (f"TASK: answer the application question below in at most {self.upper} words, first person, one to three short "
-                f"paragraphs, grounded only in the facts. Pick the facts that answer it best.")
+                f"paragraphs, grounded only in the facts. Pick the facts that answer it best. Cite EVERY fact id and skill id "
+                f"whose numbers, tools, technologies or claims you mention in cited_fact_ids.")
         job = f"\n\n<job_posting>\ntitle: {self.job.title}\ncompany: {self.job.company}\n{self.job.compact}\n</job_posting>"
         return f"{task}\n\n{facts_block}{style}{extra}{job}\n<question>\n{self.question}\n</question>", [f.id for f in self.facts.values()]
 
     def _edit_prompt(self, text: str, warnings: list[str]) -> str:
         rng = f"{self.lower} to {self.upper} words in the body" if self.kind == "cover_letter" else f"at most {self.upper} words"
-        problems = ("\nKnown problems to fix: " + "; ".join(warnings[:8]) + ".") if warnings else ""
+        problems = ("\nKnown problems to fix (fix every one of them — split long sentences under 25 words, vary repeated words): "
+                    + "; ".join(warnings[:8]) + ".") if warnings else ""
         return (f"Edit the text inside <text>. Keep it {rng}. Role (context only): {self.job.title} at {self.job.company}."
                 f"{problems}\n<text>\n{text}\n</text>")
 
@@ -401,6 +421,10 @@ class StagedRun:
                                     min_words=self.lower, max_words=self.upper)
         if not verdict.ok:
             self.last_rejected = verdict.violations
+            for violation in verdict.violations[:4]:
+                desc = describe_violation(violation)
+                if desc not in self.prior_rejections:
+                    self.prior_rejections.append(desc)
             self.last_failure = ""
             record["violations"] = verdict.violations[:8]
             record["draft"] = text[:2600]
@@ -411,7 +435,12 @@ class StagedRun:
         self.last_rejected, self.last_failure = [], ""
         final_text, edited = text, False
         quality_text = split_letter(text)[1] if letter else text
-        quality = check_quality(quality_text, kind=self.kind, min_words=self.lower, max_words=self.upper)
+        cited_texts = [self.facts[fid].text for fid in cited if fid in self.facts] if letter else ()
+        quality = check_quality(
+            quality_text, kind=self.kind, min_words=self.lower, max_words=self.upper,
+            posting=self.job_view.get("description", "") if letter else "",
+            facts=cited_texts, profile_text=self.profile_text if letter else "",
+        )
         run_edit = service.config.writing.edit_enabled and (letter or not quality.ok)
         if run_edit and self.calls < self.call_limit:
             warnings = [f"{w.rule}: {w.detail}" if w.detail else w.rule for w in quality.warnings]
@@ -437,7 +466,12 @@ class StagedRun:
                     edit_record["note"] = judgement.reason
                     self.note(f"edit {self.rounds} not used: {judgement.reason}")
         quality_text = split_letter(final_text)[1] if letter else final_text
-        final_quality = check_quality(quality_text, kind=self.kind, min_words=self.lower, max_words=self.upper)
+        cited_texts = [self.facts[fid].text for fid in cited if fid in self.facts] if letter else ()
+        final_quality = check_quality(
+            quality_text, kind=self.kind, min_words=self.lower, max_words=self.upper,
+            posting=self.job_view.get("description", "") if letter else "",
+            facts=cited_texts, profile_text=self.profile_text if letter else "",
+        )
         if letter:
             final_verdict, final_copy = self._check_letter(final_text, cited, samples)
         else:

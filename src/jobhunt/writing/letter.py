@@ -43,9 +43,35 @@ def split_letter(text: str) -> tuple[str, str, str]:
     return greeting, "\n".join(lines).strip(), sign_off
 
 
+def format_graduation_value(raw: Any) -> str:
+    """Normalise an education graduation field without doubling 'Expected' ('Expected 2027', '2027', 'May 2027')."""
+    text = " ".join(str(raw or "").split()).strip()
+    if not text:
+        return ""
+    if re.match(r"^(?:expected|exp\.?)\b", text, re.IGNORECASE):
+        rest = re.sub(r"^(?:expected|exp\.?)\s*:?\s*", "", text, flags=re.IGNORECASE).strip()
+        return f"Expected {rest}" if rest else "Expected"
+    return f"Expected {text}"
+
+
+def format_graduation_phrase(raw: Any) -> str:
+    """Grammatical graduation clause for cover letters without 'in Expected ...'."""
+    text = " ".join(str(raw or "").split()).strip()
+    if not text:
+        return ""
+    cleaned = re.sub(r"^(?:expected|exp\.?)\s*:?\s*", "", text, flags=re.IGNORECASE).strip()
+    return f"expected to graduate in {cleaned}" if cleaned else ""
+
+
 def normalise_letter(text: str, greeting: str) -> str:
-    """The letter with the app's greeting, its body untouched, and exactly "Sincerely," plus the name placeholder."""
+    """The letter with the app's greeting, its body untouched (modulo duplicated 'in Expected'), and exact sign-off."""
     _, body, _ = split_letter(text)
+    body = re.sub(
+        r"\b(graduat(?:ing|e|ed)|graduation)\s+(?:in|on|by)\s+expected\s+(?=(?:[A-Za-z]+\s+)?\d{4}\b)",
+        r"\1 in ",
+        body,
+        flags=re.IGNORECASE,
+    )
     return f"{greeting}\n\n{body}\n\n{SIGN_OFF}\n{SIGNATURE_PLACEHOLDER}"
 
 
@@ -86,5 +112,6 @@ def posting_mentions_company(description: str, company: str) -> bool:
     return bool(company_sentences(description, company, limit=1))
 
 
-__all__ = ["SIGN_OFF", "body_word_count", "company_sentences", "evidence_note", "greeting_line", "normalise_letter",
-           "posting_mentions_company", "split_letter", "with_name"]
+__all__ = ["SIGN_OFF", "body_word_count", "company_sentences", "evidence_note", "format_graduation_phrase",
+           "format_graduation_value", "greeting_line", "normalise_letter", "posting_mentions_company", "split_letter",
+           "with_name"]

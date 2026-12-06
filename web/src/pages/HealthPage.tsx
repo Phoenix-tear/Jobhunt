@@ -499,11 +499,30 @@ function SystemCheckSection() {
   )
 }
 
-function HealthBody({ health }: { health: Health }) {
+function HealthBody({ health, onRefetch }: { health: Health; onRefetch?: () => void }) {
   const enabledSources = health.sources.filter((source) => source.enabled || !source.never_run)
   const trackedTotal = Object.values(health.applications_by_stage).reduce((sum, count) => sum + count, 0)
   const billing = health.gemini_billing
   const showBillingBanner = Boolean(billing && (billing.recent_error_24h || billing.status !== 'ok'))
+  const [recheckBusy, setRecheckBusy] = useState(false)
+  const [recheckFeedback, setRecheckFeedback] = useState<{ ok: boolean; message: string; detail?: string | null } | null>(null)
+
+  const handleRecheckBilling = async () => {
+    setRecheckBusy(true)
+    setRecheckFeedback(null)
+    try {
+      const res = await requestJson<{ ok: boolean; message: string; detail?: string | null }>('/api/settings/gemini-billing/recheck', {
+        method: 'POST',
+        body: '{}',
+      })
+      setRecheckFeedback({ ok: res.ok, message: res.message, detail: res.detail })
+      onRefetch?.()
+    } catch (err: unknown) {
+      setRecheckFeedback({ ok: false, message: err instanceof Error ? err.message : 'Billing re-check failed.' })
+    } finally {
+      setRecheckBusy(false)
+    }
+  }
 
   return (
     <div className="min-w-0 space-y-6">
@@ -522,11 +541,30 @@ function HealthBody({ health }: { health: Health }) {
               Gemini API: {billing.label}
               {billing.recent_error_24h && billing.recent_code ? ` (HTTP ${billing.recent_code} in last 24h)` : ''}
             </p>
-            <Link to="/settings?tab=gemini" className="text-xs font-semibold underline hover:opacity-80">
-              Settings &gt; Gemini →
-            </Link>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => void handleRecheckBilling()}
+                disabled={recheckBusy}
+                className="rounded-md border border-current/30 bg-surface px-2.5 py-1 text-xs font-semibold text-text hover:bg-surface-raised disabled:opacity-50 cursor-pointer transition-colors"
+              >
+                {recheckBusy ? 'Checking…' : 'Re-check Gemini billing now'}
+              </button>
+              <Link to="/settings?tab=gemini" className="text-xs font-semibold underline hover:opacity-80">
+                Settings &gt; Gemini →
+              </Link>
+            </div>
           </div>
           <p className="mt-1 text-xs">{billing.message}</p>
+          {billing.detail ? (
+            <p className="mt-1 text-xs font-mono opacity-90 break-words">Google message: {billing.detail}</p>
+          ) : null}
+          {recheckFeedback ? (
+            <p className="mt-1.5 text-xs font-medium">
+              {recheckFeedback.ok ? '✓' : '✕'} {recheckFeedback.message}
+              {recheckFeedback.detail ? ` (${recheckFeedback.detail})` : ''}
+            </p>
+          ) : null}
         </div>
       ) : null}
 
@@ -630,11 +668,30 @@ function HealthBody({ health }: { health: Health }) {
               <StatusDot ok={health.user_agent_contact_set} label={health.user_agent_contact_set ? 'user_agent_contact is set' : 'user_agent_contact is empty'} />
             </li>
             <li className="text-xs text-text-muted font-mono">Database schema version {health.schema_version}</li>
-            <li className="text-xs text-text-muted" data-testid="gemini-billing-status">
-              <StatusDot
-                ok={!health.gemini_billing || health.gemini_billing.status === 'ok'}
-                label={`Gemini billing: ${health.gemini_billing?.label ?? 'OK'}`}
-              />
+            <li className="text-xs text-text-muted space-y-1.5" data-testid="gemini-billing-status">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <StatusDot
+                  ok={!health.gemini_billing || health.gemini_billing.status === 'ok'}
+                  label={`Gemini billing: ${health.gemini_billing?.label ?? 'OK'}`}
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleRecheckBilling()}
+                  disabled={recheckBusy}
+                  className="rounded-md border border-border bg-surface px-2.5 py-1 text-xs font-medium text-text hover:bg-surface-raised disabled:opacity-50 cursor-pointer shadow-xs transition-colors"
+                >
+                  {recheckBusy ? 'Checking…' : 'Re-check Gemini billing now'}
+                </button>
+              </div>
+              {health.gemini_billing?.detail && health.gemini_billing.status !== 'ok' ? (
+                <p className="font-mono text-[11px] break-words">Google message: {health.gemini_billing.detail}</p>
+              ) : null}
+              {recheckFeedback && !showBillingBanner ? (
+                <p className={`text-xs font-medium ${recheckFeedback.ok ? 'text-success' : 'text-on-danger-soft'}`}>
+                  {recheckFeedback.ok ? '✓' : '✕'} {recheckFeedback.message}
+                  {recheckFeedback.detail ? ` (${recheckFeedback.detail})` : ''}
+                </p>
+              ) : null}
             </li>
             <li className="text-xs text-text-muted font-mono">Report generated {timeAgo(health.generated_at)}</li>
           </ul>
@@ -654,7 +711,7 @@ export function HealthPage() {
       </div>
       {health.isPending ? <Spinner label="Checking" /> : null}
       {health.isError ? <ErrorState message={health.error.message} onRetry={() => void health.refetch()} /> : null}
-      {health.data ? <HealthBody health={health.data} /> : null}
+      {health.data ? <HealthBody health={health.data} onRefetch={() => void health.refetch()} /> : null}
     </div>
   )
 }

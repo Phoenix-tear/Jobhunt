@@ -506,10 +506,15 @@ def _plan_call(tailor: "Tailor", job: "JobInput"):
     if tailor.client is None:
         return None
     from jobhunt.matching.budget import estimate_cost, estimate_tokens
+    from jobhunt.matching.gemini import GeminiError
+    from jobhunt.matching.gemini_status import billing_probe_gate, record_gemini_outcome
 
     def call(system: str, user: str, schema: dict[str, Any]) -> plan_module.PlanReply:
         model = tailor._model_name()
         settings = tailor.config.tailoring
+        allowed, _, cooldown_reason = billing_probe_gate(tailor.connection, now=tailor.clock())
+        if not allowed:
+            raise RuntimeError(cooldown_reason)
         if tailor.guard is not None:
             estimate = estimate_cost(tailor.config.pricing, model, estimate_tokens(system) + estimate_tokens(user), 1200,
                                      tailor.clock().date())
@@ -517,13 +522,19 @@ def _plan_call(tailor: "Tailor", job: "JobInput"):
             if not decision:
                 raise RuntimeError(f"budget: {decision.reason}")
         thinking = None if model.startswith(("gemini-2.5", "claude")) else tailor.config.models.score_thinking
-        answer = tailor.client.generate_json(model, system_instruction=system, user_text=user, response_schema=schema,
-                                             thinking_level=thinking, max_output_tokens=settings.max_output_tokens,
-                                             temperature=0.0)
+        try:
+            answer = tailor.client.generate_json(model, system_instruction=system, user_text=user, response_schema=schema,
+                                                 thinking_level=thinking, max_output_tokens=settings.max_output_tokens,
+                                                 temperature=0.0)
+        except GeminiError as error:
+            record_gemini_outcome(tailor.connection, ok=False, error=error, now=tailor.clock(), probe_attempted=True)
+            raise
         cost = 0.0
         if tailor.ledger is not None:
             cost = tailor.ledger.record(model, "tailor", input_tokens=answer.input_tokens,
                                         output_tokens=answer.output_tokens, note=f"job {job.job_id} dynamic plan")
+        else:
+            record_gemini_outcome(tailor.connection, ok=True, now=tailor.clock())
         return plan_module.PlanReply(answer.text, answer.input_tokens, answer.output_tokens, cost)
 
     return call

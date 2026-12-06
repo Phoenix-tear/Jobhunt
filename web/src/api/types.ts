@@ -632,6 +632,7 @@ export interface GeminiBillingHealth {
   status: 'ok' | 'billing' | 'quota' | string
   label: string
   message: string
+  billing_kind?: 'credits_depleted' | 'outstanding_balance' | string | null
   since?: string | null
   last_seen_at?: string | null
   recent_error_24h: boolean

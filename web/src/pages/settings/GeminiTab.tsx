@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { requestJson } from '../../api/client'
+import type { GeminiBillingHealth } from '../../api/types'
 
 export interface KeyStatus {
   present: boolean
@@ -34,6 +35,8 @@ interface PingEstimate {
 interface PingResult {
   ok: boolean
   message: string
+  detail?: string | null
+  billing?: GeminiBillingHealth | null
 }
 
 const NEUTRAL_BOX = 'p-3 rounded-lg text-xs border shadow-xs'
@@ -57,12 +60,15 @@ export function GeminiTab({ modelsData, onChanged }: { modelsData: any; onChange
   const [test, setTest] = useState<KeyTestResult | null>(null)
   const [estimate, setEstimate] = useState<PingEstimate | null>(null)
   const [ping, setPing] = useState<PingResult | null>(null)
+  const [billing, setBilling] = useState<GeminiBillingHealth | null>(null)
+  const [recheckMsg, setRecheckMsg] = useState<{ ok: boolean; message: string; detail?: string | null } | null>(null)
   const [confirmEnv, setConfirmEnv] = useState(false)
 
   const loadStatus = useCallback(async () => {
     try {
-      const res = await requestJson<{ gemini_key: KeyStatus }>('/api/settings/secrets-status')
+      const res = await requestJson<{ gemini_key: KeyStatus; gemini_billing?: GeminiBillingHealth | null }>('/api/settings/secrets-status')
       setStatus(res.gemini_key ?? { present: false, last4: '' })
+      if (res.gemini_billing) setBilling(res.gemini_billing)
       setStatusError(null)
     } catch (err: any) {
       setStatusError(err?.message || 'Could not read the stored key status.')
@@ -119,10 +125,28 @@ export function GeminiTab({ modelsData, onChanged }: { modelsData: any; onChange
   const sendPing = async () => {
     setBusy(true)
     try {
-      setPing(await requestJson<PingResult>('/api/settings/gemini-ping', { method: 'POST', body: '{}' }))
+      const res = await requestJson<PingResult>('/api/settings/gemini-ping', { method: 'POST', body: '{}' })
+      setPing(res)
+      if (res.billing) setBilling(res.billing)
       setEstimate(null)
+      onChanged?.()
     } catch (err: any) {
       setPing({ ok: false, message: err?.message || 'The test request failed.' })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const recheckBilling = async () => {
+    setBusy(true)
+    setRecheckMsg(null)
+    try {
+      const res = await requestJson<PingResult>('/api/settings/gemini-billing/recheck', { method: 'POST', body: '{}' })
+      if (res.billing) setBilling(res.billing)
+      setRecheckMsg({ ok: res.ok, message: res.message, detail: res.detail })
+      onChanged?.()
+    } catch (err: any) {
+      setRecheckMsg({ ok: false, message: err?.message || 'Billing re-check failed.' })
     } finally {
       setBusy(false)
     }
@@ -179,6 +203,46 @@ export function GeminiTab({ modelsData, onChanged }: { modelsData: any; onChange
         <button type="button" onClick={runTest} disabled={busy} className={BUTTON}>
           Test Stored Key
         </button>
+      </div>
+
+      <div
+        className={
+          billing && billing.status === 'billing'
+            ? ERR_BOX
+            : billing && billing.status === 'quota'
+              ? WARN_BOX
+              : `${NEUTRAL_BOX} bg-surface-raised/40 border-border text-text`
+        }
+        data-testid="gemini-billing-status"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <span className="font-semibold">Billing Status: </span>
+            <span className="font-mono font-bold">{billing?.label ?? 'OK'}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void recheckBilling()}
+            disabled={busy || !status.present}
+            className={BUTTON}
+          >
+            Re-check Gemini billing now
+          </button>
+        </div>
+        {billing && billing.status !== 'ok' ? (
+          <>
+            <p className="mt-1">{billing.message}</p>
+            {billing.detail ? (
+              <p className="mt-1 font-mono opacity-90 break-words">Google message: {billing.detail}</p>
+            ) : null}
+          </>
+        ) : null}
+        {recheckMsg ? (
+          <p className="mt-1.5 font-medium">
+            {recheckMsg.ok ? '✓' : '✕'} {recheckMsg.message}
+            {recheckMsg.detail ? ` (${recheckMsg.detail})` : ''}
+          </p>
+        ) : null}
       </div>
 
       {shadowed.length > 0 ? (
