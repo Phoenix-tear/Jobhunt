@@ -2,6 +2,8 @@
 
 **Local-first job discovery, relevance gating, ATS keyword alignment, no-fabrication resume tailoring, and job application tracker.**
 
+> **First time here?** Read **[Getting started with jobhunt](docs/TESTER_GUIDE.md)** first — a one-page plain-language guide to installing, running the setup wizard, and daily use.
+
 jobhunt aggregates open tech roles from public ATS platforms (Greenhouse, Lever, Workable, SmartRecruiters, Ashby), RSS/JSON feeds, and curated lists into a personal local SQLite database. It screens listings against your criteria, scores matching roles, tailors single-page LaTeX resumes strictly from verified facts you confirm (it never invents experience), and tracks applications in a modern web interface.
 
 ---
