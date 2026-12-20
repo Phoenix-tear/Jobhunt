@@ -17,7 +17,7 @@ import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -399,13 +399,19 @@ class TaskRunner:
         log.setLevel(logging.INFO)
         log.addHandler(handler)
         started = time.monotonic()
+        # Finalize obviously orphaned 'running' rows from dead runs older than the max queued limit + 1 h.
+        try:
+            stale_cutoff = utc_now() - timedelta(hours=max(settings.execution_limit_hours, settings.queued_execution_limit_hours) + 1)
+            mark_interrupted(self.connection, older_than=stale_cutoff)
+        except sqlite3.OperationalError:
+            pass
         run_id = self._start_row(key, trigger, log_path)
         status, detail, error, exit_code = "ok", "", "", 0
         lock = RunLock(self.config.resolve_path(settings.lock_file), key,
                        settings.execution_limit_hours * 3600 + 600, alive=self.alive)
         room = WaitingRoom(lock.path.parent / "waiting", key, spec.order, alive=self.alive)
         try:
-            if spec.heavy and self.battery():
+            if spec.heavy and getattr(settings, "skip_heavy_on_battery", False) and self.battery():
                 status, detail = "skipped", "on battery power (heavy task)"
                 log.info("skipped: %s", detail)
             elif not spec.uses_lock:

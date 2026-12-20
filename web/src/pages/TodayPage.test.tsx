@@ -125,7 +125,7 @@ describe('schedule section', () => {
         }}
       />,
     )
-    expect(screen.getByText(/jobhunt gmail-auth/)).toBeInTheDocument()
+    expect(screen.getAllByText(/jobhunt gmail-auth/).length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText('missed 5')).toBeInTheDocument()
     expect(screen.getByText('61 s')).toBeInTheDocument()
   })

@@ -731,6 +731,20 @@ export function useRunTriageNow() {
   })
 }
 
+export function useRunMissedTasks() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () =>
+      requestJson<{ started: boolean; reason: string; tasks: Array<{ task: string; missed_runs: number }> }>(
+        '/api/health/run-missed',
+        { method: 'POST' },
+      ),
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: queryKeys.health })
+    },
+  })
+}
+
 export function useSetupState() {
   return useQuery({
     queryKey: ['setup-state'],
@@ -879,7 +893,17 @@ export function useApproveProjectFact() {
       requestJson<{ status: string; approved_count: number }>(`/api/projects/${projectId}/approve-facts`, {
         method: 'POST',
         body: JSON.stringify({
-          candidates: [{ candidate, source_quote: sourceQuote }],
+          candidates: [
+            {
+              text: candidate.text,
+              skills: candidate.skills ?? [],
+              metric: candidate.metric ?? null,
+              evidence_quote: candidate.evidence_quote || sourceQuote || '',
+              style_tags: candidate.style_tags ?? [],
+              variants: candidate.variants ?? [],
+            },
+          ],
+          mode: 'single',
         }),
       }),
     onSuccess: (_, variables) => {
@@ -901,7 +925,20 @@ export function useApproveAllProjectFacts() {
     }) =>
       requestJson<{ status: string; approved_count: number; skipped_count?: number }>(
         `/api/projects/${projectId}/approve-facts`,
-        { method: 'POST', body: JSON.stringify({ candidates, mode: 'approve_all' }) },
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            candidates: candidates.map(({ candidate, source_quote }) => ({
+              text: candidate.text,
+              skills: candidate.skills ?? [],
+              metric: candidate.metric ?? null,
+              evidence_quote: candidate.evidence_quote || source_quote || '',
+              style_tags: candidate.style_tags ?? [],
+              variants: candidate.variants ?? [],
+            })),
+            mode: 'approve_all',
+          }),
+        },
       ),
     onSuccess: (_, variables) => {
       void client.invalidateQueries({ queryKey: ['projects'] })

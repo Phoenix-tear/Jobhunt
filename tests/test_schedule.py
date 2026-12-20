@@ -97,8 +97,8 @@ def test_plan_has_prefixed_names_and_valid_xml_with_the_requested_settings(cfg: 
         assert f"<ExecutionTimeLimit>{limit}</ExecutionTimeLimit>" in text
         assert "<WakeToRun>false</WakeToRun>" in text                     # wake-to-run off by default
         assert "<RunLevel>LeastPrivilege</RunLevel>" in text              # no admin
-        heavy = task.spec.heavy
-        assert f"<DisallowStartIfOnBatteries>{'true' if heavy else 'false'}</DisallowStartIfOnBatteries>" in text
+        assert "<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>" in text
+        assert "<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>" in text
         assert f"scheduled-run {task.spec.key}" in text
 
 
@@ -222,9 +222,18 @@ def test_a_failing_step_is_recorded_as_failed_with_the_error(cfg: Config, connec
     assert row["status"] == "failed" and "exit 2" in row["error"]
 
 
-def test_a_heavy_task_does_not_start_on_battery(cfg: Config, connection, tmp_path: Path) -> None:  # noqa: ANN001
+def test_a_heavy_task_runs_on_battery_by_default(cfg: Config, connection, tmp_path: Path) -> None:  # noqa: ANN001
     ran: list[int] = []
     runner = make_runner(cfg, connection, tmp_path, battery=lambda: True,
+                         run_command=lambda command, timeout: (ran.append(1) or 0, ""))
+    assert runner.run("match") == 0
+    assert ran == [1] and last_row(connection)["status"] == "ok"
+
+
+def test_a_heavy_task_skips_on_battery_when_configured(cfg: Config, connection, tmp_path: Path) -> None:  # noqa: ANN001
+    strict = dataclasses.replace(cfg, schedule=dataclasses.replace(cfg.schedule, skip_heavy_on_battery=True))
+    ran: list[int] = []
+    runner = make_runner(strict, connection, tmp_path, battery=lambda: True,
                          run_command=lambda command, timeout: (ran.append(1) or 0, ""))
     assert runner.run("match") == 0
     assert ran == [] and last_row(connection)["status"] == "skipped" and "battery" in last_row(connection)["detail"]

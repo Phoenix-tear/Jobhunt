@@ -18,9 +18,12 @@ from jobhunt.timeutil import utc_now
 from jobhunt.writing import letter_prompts, staged
 from jobhunt.writing.copycheck import CopyReport, check_copying
 from jobhunt.writing.letter import (
-    body_word_count, company_sentences, evidence_note, greeting_line, normalise_letter, posting_mentions_company, split_letter,
+    body_word_count, company_sentences, evidence_note, greeting_line, normalise_letter,
+    posting_mentions_company, sign_letter, split_letter,
 )
-from jobhunt.writing.quality import QualityReport, check_quality
+from jobhunt.writing.quality import (
+    QualityReport, _normalized_stat_tokens, check_quality, fix_cliches_and_repeats, is_why_here_question,
+)
 from jobhunt.writing.validator import WritingVerdict, validate_letter, validate_text, word_count
 from jobhunt.writing.voice import VoiceSamples
 
@@ -91,6 +94,7 @@ class StagedRun:
     voice: VoiceSamples
     profile_text: str = ""
     contact_name: str | None = None
+    other_text: str = ""                 # counterpart cover letter (for answer) or answer (for letter) on same job
     stages: list[dict[str, Any]] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     calls: int = 0
@@ -217,24 +221,16 @@ class StagedRun:
     # -- the run ---------------------------------------------------------------------------------------
 
     def execute(self) -> None:
-        settings = self.service.config.writing
         if self.kind == "cover_letter":
             if not self._plan():
                 return
-        fallback = self.service.config.tailoring.fallback_model
+        # Cap retries at ONE (at most 2 write calls total: initial + 1 feedback retry).
         rungs = [(self.model, False), (self.model, True)]
-        if fallback and fallback != self.model:
-            rungs.append((fallback, True))
-        extra_for_quality = 1
         for name, with_feedback in rungs:
             if self.blocked or self.declined:
                 break
-            if self.best is not None and self.best.verdict.ok and self.best.quality.ok:
-                break
             if self.best is not None and self.best.verdict.ok:
-                if extra_for_quality <= 0 or self.rounds >= max(1, settings.max_attempts) + 1:
-                    break
-                extra_for_quality -= 1
+                break
             self.rounds += 1
             self._round(name, self._feedback() if (with_feedback or self.best is not None) else "")
 
@@ -328,6 +324,21 @@ class StagedRun:
             company = "COMPANY PARAGRAPH: yes\nCOMPANY INFORMATION (from the posting):\n" + "\n".join(f"- {s}" for s in info)
         else:
             company = "COMPANY PARAGRAPH: no (the posting says nothing usable about the company; write a role-focused paragraph)"
+        avoid_stats = ""
+        if self.other_text.strip():
+            stats = sorted(_normalized_stat_tokens(self.other_text))
+            if stats:
+                avoid_stats = (
+                    "\nDO NOT REPEAT STATISTICS ALREADY USED IN THE APPLICATION ANSWER FOR THIS JOB: "
+                    + ", ".join(stats[:10])
+                )
+        common_guard = (
+            "\nCOMMON REJECTIONS TO AVOID ON THE FIRST DRAFT:\n"
+            "- Never mention any technology, tool, nationality/adjective or product name absent from the cited evidence notes or <job_posting> (avoids unknown_technology_or_name).\n"
+            "- Never invent or merge an employer/school name into an adjacent sentence (avoids employer_not_in_facts).\n"
+            "- Never copy 8+ consecutive words from any evidence note, the posting or <style_reference>.\n"
+            "- Do not repeat any content word 4 or more times (avoids repeated_word), and never use clichés such as \"leverage\", \"passionate\", \"thrilled\", \"dynamic\", \"fast-paced\", or \"synergy\"."
+        )
         style = ""
         if self.voice.present:
             style = f"\n\n{staged.VOICE_INSTRUCTION}\n<style_reference>\n{self.voice.text}\n</style_reference>"
@@ -337,7 +348,7 @@ class StagedRun:
                 f"GREETING LINE (copy exactly): {greeting}\nPROFILE:\n{self.profile_text}\nJOB ANGLE (from the posting): "
                 f"{self.job_angle or 'see the posting'}\nPLAN:\n" + "\n".join(plan_lines) + f"\n{company}")
         job = f"\n\n<job_posting>\ntitle: {self.job.title}\ncompany: {self.job.company}\n{self.job.compact}\n</job_posting>"
-        return f"{task}\n\n{evidence}{style}{extra}{job}", allowed
+        return f"{task}\n\n{evidence}{common_guard}{avoid_stats}{style}{extra}{job}", allowed
 
     def _answer_prompt(self, feedback: str) -> tuple[str, list[str]]:
         lines = [f"{f.id} | {f.kind} | {self.service_strip(f.text)}" for f in self.facts.values() if f.kind != "skill"]
@@ -347,11 +358,32 @@ class StagedRun:
         if self.voice.present:
             style = f"\n\n{staged.VOICE_INSTRUCTION}\n<style_reference>\n{self.voice.text}\n</style_reference>"
         extra = f"\n\n{feedback}" if feedback else ""
+        why_here = ""
+        if is_why_here_question(self.question or ""):
+            why_here = (
+                f"\nIMPORTANT FOR 'WHY HERE': Open Sentence 1 with {self.job.company} and a concrete reason taken from "
+                f"the posting (the mission, problem or role scope). Use AT MOST ONE candidate fact to connect your work — "
+                f"do NOT recap your resume or list multiple projects."
+            )
+        avoid_stats = ""
+        if self.other_text.strip():
+            stats = sorted(_normalized_stat_tokens(self.other_text))
+            if stats:
+                avoid_stats = (
+                    "\nDO NOT REPEAT STATISTICS ALREADY USED IN THE COVER LETTER FOR THIS JOB (share <= 50%): "
+                    + ", ".join(stats[:10])
+                )
+        common_guard = (
+            "\nCOMMON REJECTIONS TO AVOID ON THE FIRST DRAFT:\n"
+            "- Only name technologies, acronyms (e.g. LLM) or names that appear verbatim in the cited facts or question/company/title (avoids unknown_technology_or_name).\n"
+            "- Never invent employers or schools absent from cited facts (avoids employer_not_in_facts).\n"
+            "- Avoid repeated words (4+ uses) and clichés such as \"leverage\", \"passionate\", \"thrilled\", \"dynamic\", \"synergy\"."
+        )
         task = (f"TASK: answer the application question below in at most {self.upper} words, first person, one to three short "
                 f"paragraphs, grounded only in the facts. Pick the facts that answer it best. Cite EVERY fact id and skill id "
                 f"whose numbers, tools, technologies or claims you mention in cited_fact_ids.")
         job = f"\n\n<job_posting>\ntitle: {self.job.title}\ncompany: {self.job.company}\n{self.job.compact}\n</job_posting>"
-        return f"{task}\n\n{facts_block}{style}{extra}{job}\n<question>\n{self.question}\n</question>", [f.id for f in self.facts.values()]
+        return f"{task}{why_here}{avoid_stats}{common_guard}\n\n{facts_block}{style}{extra}{job}\n<question>\n{self.question}\n</question>", [f.id for f in self.facts.values()]
 
     def _edit_prompt(self, text: str, warnings: list[str]) -> str:
         rng = f"{self.lower} to {self.upper} words in the body" if self.kind == "cover_letter" else f"at most {self.upper} words"
@@ -370,10 +402,11 @@ class StagedRun:
                 names.append(fact.text.split(" | ")[0])
         return names
 
-    def _check_letter(self, text: str, cited: list[str], samples: str) -> tuple[WritingVerdict, CopyReport]:
+    def _check_letter(self, text: str, cited: list[str], samples: str, *, allow_signature_placeholder: bool = True) -> tuple[WritingVerdict, CopyReport]:
         """The letter validator plus copy detection on the body, merged into one verdict."""
         verdict = validate_letter(text, cited_ids=cited, facts=self.facts, job=self.job_view, profile_text=self.profile_text,
-                                  min_words=self.lower, max_words=self.upper)
+                                  min_words=self.lower, max_words=self.upper,
+                                  allow_signature_placeholder=allow_signature_placeholder)
         _, body, _ = split_letter(text)
         parents = {f.id: f for f in self.service.tailor.bases.merged}
         fact_texts = []
@@ -433,6 +466,8 @@ class StagedRun:
             return True
         record["accepted"] = True
         self.last_rejected, self.last_failure = [], ""
+        # Deterministic repeated-word and cliché fixer BEFORE the edit call (zero LLM cost).
+        text = fix_cliches_and_repeats(text)
         final_text, edited = text, False
         quality_text = split_letter(text)[1] if letter else text
         cited_texts = [self.facts[fid].text for fid in cited if fid in self.facts] if letter else ()
@@ -440,6 +475,8 @@ class StagedRun:
             quality_text, kind=self.kind, min_words=self.lower, max_words=self.upper,
             posting=self.job_view.get("description", "") if letter else "",
             facts=cited_texts, profile_text=self.profile_text if letter else "",
+            question=self.question or "", company=self.job.company, role=self.job.title,
+            other_text=self.other_text,
         )
         run_edit = service.config.writing.edit_enabled and (letter or not quality.ok)
         if run_edit and self.calls < self.call_limit:
@@ -449,6 +486,8 @@ class StagedRun:
                                                 max_tokens, 0.2)
             if edit_data is not None:
                 edited_text = str(edit_data.get("text", "")).strip()
+                if edited_text:
+                    edited_text = fix_cliches_and_repeats(edited_text)
                 if letter:
                     edited_text = normalise_letter(edited_text, greeting_line(self.job.company, self.contact_name)) if edited_text else ""
                 judgement = staged.judge_edit(text, edited_text, cited_ids=cited, facts=self.facts, job=self.job_view, kind=self.kind,
@@ -471,6 +510,8 @@ class StagedRun:
             quality_text, kind=self.kind, min_words=self.lower, max_words=self.upper,
             posting=self.job_view.get("description", "") if letter else "",
             facts=cited_texts, profile_text=self.profile_text if letter else "",
+            question=self.question or "", company=self.job.company, role=self.job.title,
+            other_text=self.other_text,
         )
         if letter:
             final_verdict, final_copy = self._check_letter(final_text, cited, samples)
@@ -496,9 +537,24 @@ class StagedRun:
         if write_stages:
             result.model = write_stages[-1]["model"]
         if self.best is not None:
+            from jobhunt.writing.service import candidate_name
+
             best = self.best
-            result.text, result.cited, result.source = best.text, best.cited, "model"
-            result.validation = best.verdict.as_dict()
+            out_text = best.text
+            verdict = best.verdict
+            if self.kind == "cover_letter":
+                out_text = sign_letter(out_text, candidate_name(service.tailor))
+                # Re-check signed output so NO square-bracket placeholder can survive silently.
+                signed_verdict = validate_letter(
+                    out_text, cited_ids=best.cited, facts=self.facts, job=self.job_view,
+                    profile_text=self.profile_text, min_words=self.lower, max_words=self.upper,
+                    allow_signature_placeholder=False,
+                )
+                for v in signed_verdict.violations:
+                    if v["rule"] == "placeholder_left_in" and v not in verdict.violations:
+                        verdict.add(v["rule"], v["offending"], v["source"])
+            result.text, result.cited, result.source = out_text, best.cited, "model"
+            result.validation = verdict.as_dict()
             if best.copy is not None:
                 result.validation["copy_check"] = best.copy.as_dict()
             result.quality = best.quality.as_dict()

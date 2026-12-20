@@ -381,6 +381,8 @@ class SourceHealth(BaseModel):
     age_hours: float | None                  # hours since last success
     stale: bool
     never_run: bool
+    needs_setup: bool = False
+    setup_reason: str | None = None
     fetch_count_today: int
     last_run: RunSummaryOut | None
 
@@ -549,12 +551,15 @@ class ScheduledTaskHealth(BaseModel):
     next_run_at: str | None
     missed_runs: int
     missed_warning: bool
+    skipped_reason: str | None = None
 
 
 class ScheduleHealth(BaseModel):
     backend: str = "windows_task_scheduler"
     tasks: list[ScheduledTaskHealth]
     missed_runs: list[dict[str, Any]] = Field(default_factory=list)
+    gmail_status: str = "not_configured"
+    gmail_message: str | None = None
     gmail_auth_expired: bool
     gmail_auth_reason: str | None = None
     gmail_auth_since: str | None = None

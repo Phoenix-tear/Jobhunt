@@ -82,10 +82,13 @@ def run_morning_check(
     lines.append(f"Timestamp: {local_now.strftime('%Y-%m-%d %H:%M:%S %Z')} ({tz_name})")
     lines.append("")
 
-    # 1. Scheduled Tasks Status
+    # 1. Scheduled Tasks Status (uses the single shared definition from schedule/health.py)
     lines.append("1. SCHEDULED TASKS STATUS")
+    from jobhunt.schedule.health import build_schedule_health
+
+    sched_health = build_schedule_health(connection, config, now)
+    by_task = {t["task"]: t for t in sched_health["tasks"]}
     specs = build_task_specs(config.schedule)
-    tasks_healthy = True
 
     # Query installed tasks from scheduler backend to detect uninstalled tasks
     installed_task_names: set[str] | None = None
@@ -101,13 +104,11 @@ def run_morning_check(
         installed_task_names = None
 
     for key, spec in specs.items():
-        # Check applicability (e.g. Gmail integration for ingest-email)
-        if key == "ingest-email":
-            from jobhunt.doctor import check_gmail_configured
-            gmail_ok, _ = check_gmail_configured(config)
-            if not gmail_ok:
-                lines.append(f"   {key:<15}: SKIPPED (Gmail not configured)")
-                continue
+        task_info = by_task.get(key, {})
+        # Intentionally skipped (e.g. Gmail not configured / auth expired) is never "missed"
+        if key == "ingest-email" and task_info.get("skipped_reason"):
+            lines.append(f"   {key:<15}: SKIPPED ({task_info['skipped_reason']})")
+            continue
 
         # Check if task is installed in active scheduler backend
         if installed_task_names is not None:
@@ -125,51 +126,24 @@ def run_morning_check(
                 "SELECT * FROM scheduled_runs WHERE task = ? ORDER BY id DESC LIMIT 1",
                 (key,),
             ).fetchone()
-            # Check for failed runs since yesterday
             failed_row = connection.execute(
                 "SELECT error, started_at FROM scheduled_runs WHERE task = ? AND status = 'failed' AND started_at >= ? "
                 "ORDER BY id DESC LIMIT 1",
                 (key, yesterday_iso),
             ).fetchone()
-            first_run_row = connection.execute(
-                "SELECT MIN(started_at) FROM scheduled_runs WHERE task = ?",
-                (key,),
-            ).fetchone()
-            first_run_dt = parse_iso(first_run_row[0]) if (first_run_row and first_run_row[0]) else None
         except sqlite3.OperationalError:
             last_run = None
             failed_row = None
-            first_run_dt = None
 
-        # Check missed runs
-        missed = 0
-        if last_run is not None:
-            last_ok = connection.execute(
-                "SELECT started_at FROM scheduled_runs WHERE task = ? AND status = 'ok' ORDER BY id DESC LIMIT 1",
-                (key,),
-            ).fetchone()
-            last_ok_dt = parse_iso(last_ok[0]) if last_ok and last_ok[0] else None
-
-            # Bound check_from: never count runs before the task was first run/installed or > 24h ago
-            base_from = last_ok_dt or first_run_dt
-            if base_from is not None:
-                check_from = max(base_from, last_24h)
-                if last_run["status"] not in ("ok", "running"):
-                    due = occurrences(spec, check_from, now, tz_name)
-                    # Only count runs strictly after check_from and on or before now
-                    due_past = [t for t in due if check_from < t <= now]
-                    if due_past:
-                        missed = len(due_past)
+        missed = int(task_info.get("missed_runs", 0))
 
         if failed_row:
             err_line = (failed_row["error"] or "failed").strip().splitlines()[0][:80]
             lines.append(f"   {key:<15}: FAILED since yesterday ({err_line})")
             attention_reasons.append(f"Task '{key}' failed since yesterday: {err_line}")
-            tasks_healthy = False
         elif missed > 0:
             lines.append(f"   {key:<15}: MISSED ({missed} due runs)")
             attention_reasons.append(f"Task '{key}' missed {missed} scheduled run(s)")
-            tasks_healthy = False
         elif last_run:
             st = last_run["status"]
             started = last_run["started_at"] or "?"

@@ -170,18 +170,24 @@ def record_failure(
     consecutive = row["consecutive_failures"] + 1
 
     status = row["status"]
+    five_404 = consecutive >= 5 and "404" in error
     if (
-        consecutive >= settings.failures_to_deactivate
-        and distinct_days >= settings.distinct_failure_days_to_deactivate
+        (consecutive >= settings.failures_to_deactivate and distinct_days >= settings.distinct_failure_days_to_deactivate)
+        or five_404
     ):
         status = CompanyStatus.INACTIVE.value
 
+    stored_error = (
+        f"auto-deactivated (reversible, {consecutive} consecutive 404 failures): {error}"
+        if (five_404 and row["status"] != CompanyStatus.INACTIVE.value)
+        else error
+    )
     connection.execute(
         """UPDATE companies SET
                status = ?, consecutive_failures = ?, distinct_failure_days = ?, last_failure_at = ?,
                last_checked_at = ?, last_error = ?
            WHERE id = ?""",
-        (status, consecutive, distinct_days, stamp, stamp, error[:500], company_id),
+        (status, consecutive, distinct_days, stamp, stamp, stored_error[:500], company_id),
     )
     return status
 

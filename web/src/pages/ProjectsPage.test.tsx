@@ -356,19 +356,89 @@ describe('ProjectsPage', () => {
 
     const reviewRegion = await screen.findByRole('region', { name: 'Candidate facts review' })
     expect(within(reviewRegion).getByText(/term not found in your write-up: Kubernetes, check it/)).toBeInTheDocument()
-    // the button counts only the candidate without a warning
-    const bulk = within(reviewRegion).getByRole('button', { name: 'Approve All Valid (1)' })
+    // the button shows the clean count alongside total valid when a warning holds one back
+    const bulk = within(reviewRegion).getByRole('button', { name: 'Approve All Valid (1 of 2)' })
     await user.click(bulk)
 
     await waitFor(() => {
       const call = api.calls.find((c) => c.url.pathname.includes('/approve-facts'))
       expect(call).toBeTruthy()
-      const body = (call?.body ?? {}) as { mode: string; candidates: Array<{ candidate: { text: string } }> }
+      const body = (call?.body ?? {}) as { mode: string; candidates: Array<{ text: string; evidence_quote: string }> }
       expect(body.mode).toBe('approve_all')
       expect(body.candidates).toHaveLength(1)
-      expect(body.candidates[0]?.candidate.text).toMatch(/FastAPI/)
+      expect(body.candidates[0]?.text).toMatch(/FastAPI/)
+      expect(body.candidates[0]?.evidence_quote).toMatch(/FastAPI/)
     })
     // the warned candidate stays on screen for the user to check
     expect(within(reviewRegion).getByText('Deployed the coordinator on Kubernetes.')).toBeInTheDocument()
+  })
+
+  it('sends flat candidate payload for approve-all with empty optional fields and shows derived stack prompt', async () => {
+    const user = userEvent.setup()
+    const emptyProj = {
+      ...sampleProject1,
+      id: 3,
+      slug: 'empty-opts',
+      title: 'Empty Opts Project',
+      stack: [],
+      links: [],
+      one_liner: '',
+      detail_text: 'Built a FastAPI pipeline in Python with 100% coverage ($0.028 measured).',
+    }
+    const api = mockApi({
+      'GET /api/projects': () => ({ projects: [emptyProj], total: 1, facets: sampleFacets }),
+      'GET /api/projects/3': () => ({
+        status: 'ok',
+        project: emptyProj,
+        facts: [],
+        suggested_stack: ['Python', 'FastAPI'],
+      }),
+      'POST /api/projects/3/suggest-facts': () => ({
+        status: 'ok',
+        valid_count: 1,
+        rejected_count: 0,
+        suggested_stack: ['Python', 'FastAPI'],
+        valid_candidates: [
+          {
+            candidate: {
+              text: 'Built a FastAPI pipeline in Python with 100% coverage ($0.028 measured).',
+              skills: ['Python', 'FastAPI'],
+              metric: '$0.028',
+              evidence_quote: 'Built a FastAPI pipeline in Python with 100% coverage ($0.028 measured)',
+              style_tags: ['backend'],
+              variants: [],
+            },
+            valid: true,
+            problems: [],
+            warnings: [],
+            has_warnings: false,
+            rule_broken: null,
+            is_duplicate: false,
+            duplicate_fact_id: null,
+            duplicate_fact_text: null,
+          },
+        ],
+        rejected_candidates: [],
+      }),
+      'POST /api/projects/3/approve-facts': () => ({ status: 'ok', approved_count: 1, skipped_count: 0, facts: [] }),
+    })
+
+    renderWithProviders(<ProjectsPage />, '/projects')
+    await user.click(await screen.findByText('Empty Opts Project'))
+    expect(await screen.findByText(/Tech stack is empty: derived from the write-up, confirm\?/i)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /Suggest facts from this project/ }))
+
+    const reviewRegion = await screen.findByRole('region', { name: 'Candidate facts review' })
+    await user.click(within(reviewRegion).getByRole('button', { name: 'Approve All Valid (1)' }))
+
+    await waitFor(() => {
+      const call = api.calls.find((c) => c.url.pathname.includes('/api/projects/3/approve-facts'))
+      expect(call).toBeTruthy()
+      const body = (call?.body ?? {}) as { mode: string; candidates: Array<Record<string, unknown>> }
+      expect(body.mode).toBe('approve_all')
+      expect(body.candidates).toHaveLength(1)
+      expect(body.candidates[0]).toHaveProperty('text')
+      expect(body.candidates[0]).not.toHaveProperty('candidate')
+    })
   })
 })

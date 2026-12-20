@@ -500,8 +500,9 @@ def _command_schedule_status(arguments: argparse.Namespace, config: Config) -> i
     else:
         print("\nMissed runs: none (all tasks up to date)")
     if report["gmail_auth_expired"]:
-        print(f"\nGmail authorization problem: {report['gmail_auth_reason']}\n"
-              f"Ingesting alert e-mails is paused until you re-authorize (needs a browser, run it yourself):\n  "
+        print(f"\n{report.get('gmail_message') or 'Gmail authorization expired.'}"
+              + (f" ({report['gmail_auth_reason']})" if report.get("gmail_auth_reason") else "")
+              + f"\nIngesting alert e-mails is paused until you re-authorize (needs a browser, run it yourself):\n  "
               f"{report['gmail_reauth_command']}")
     return 0
 

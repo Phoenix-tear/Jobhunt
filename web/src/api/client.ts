@@ -23,10 +23,28 @@ function describeDetail(detail: unknown, fallback: string): string {
   }
   if (Array.isArray(detail)) {
     // FastAPI validation errors: [{loc: [...], msg: '...'}]
-    return detail
-      .map((entry) => (typeof entry === 'object' && entry !== null && 'msg' in entry ? String(entry.msg) : ''))
-      .filter(Boolean)
-      .join('; ') || fallback
+    return (
+      detail
+        .map((entry) => {
+          if (typeof entry !== 'object' || entry === null) return ''
+          const record = entry as { loc?: unknown; msg?: unknown }
+          const msg = typeof record.msg === 'string' ? record.msg : ''
+          const loc = Array.isArray(record.loc) ? record.loc.filter((part) => part !== 'body') : []
+          const field = loc.length > 0 ? String(loc[loc.length - 1]) : ''
+          if (!msg) return ''
+          if (field === 'stack' && /required/i.test(msg)) {
+            return 'Tech stack is empty: derived from the write-up, confirm?'
+          }
+          if (field) {
+            const nice = field.replace(/_/g, ' ')
+            const label = nice.charAt(0).toUpperCase() + nice.slice(1)
+            return `${label}: ${msg}`
+          }
+          return msg
+        })
+        .filter(Boolean)
+        .join('; ') || fallback
+    )
   }
   return fallback
 }

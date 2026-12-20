@@ -25,7 +25,7 @@ _MONTH = re.compile(r"\b(?:January|February|March|April|May|June|July|August|Sep
                     r"Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\b")
 _ORG_AFTER = re.compile(
     r"\b(?:at|with|for|joined|from|interned at|worked at|worked for|employed at|employed by)\s+"
-    r"((?:(?!I\b)[A-Z][\w&.\-']*)(?:\s+(?:(?!I\b)[A-Z][\w&.\-']*|&|of|and))*)")
+    r"((?:(?!I\b)[A-Z][\w&\-']*)(?:\s+(?:(?!I\b)[A-Z][\w&\-']*|&|of|and))*)")
 _ROLE_AS = re.compile(r"\bas\s+(?:an?|the)\s+([A-Za-z][A-Za-z/\- ]{2,40}?)(?=\s+(?:at|with|for|in|on)\b|[,.;]|$)")
 _FLATTERY = (
     "world-class", "world class", "industry-leading", "leading company", "market leader", "innovative", "cutting-edge",
@@ -269,18 +269,19 @@ _SENIORITY_CLAIMS = ("senior", "principal", "architect", "guru", "ninja", "rocks
 
 def validate_letter(
     text: str, *, cited_ids: list[str], facts: dict[str, Any], job: dict[str, str], profile_text: str = "",
-    min_words: int | None = None, max_words: int | None = None,
+    min_words: int | None = None, max_words: int | None = None, allow_signature_placeholder: bool = False,
 ) -> WritingVerdict:
     """The cover-letter validator (v8): fact safety without punishing paraphrase.
 
     Allowed evidence = the cited ticked facts (and their entry headers) + the job posting + my profile basics (degree, school,
     expected graduation). Rejected: a number, technology, tool, company or product name outside that evidence; years of
     experience; flattery and cliches; a role or title claim the facts do not support. Dropping numbers, rewording and merging
-    facts are fine. Length is counted on the body (without greeting and sign-off). `[Your Name]` is the one allowed placeholder."""
+    facts are fine. Length is counted on the body (without greeting and sign-off). Any square-bracket placeholder
+    (including `[Your Name]` or `[Name]`) is rejected unless `allow_signature_placeholder=True` (pre-signing draft check)."""
     from jobhunt.writing.letter import split_letter
 
     verdict = WritingVerdict(words=word_count(text))
-    greeting, body, _ = split_letter(text)
+    greeting, body, sign_off = split_letter(text)
     verdict.words = len(body.split())
     if not body.strip():
         verdict.add("empty_text")
@@ -300,9 +301,13 @@ def validate_letter(
         verdict.add("too_short", f"{verdict.words} words", f"minimum {min_words}")
     if max_words is not None and verdict.words > max_words:
         verdict.add("too_long", f"{verdict.words} words", f"maximum {max_words}")
-    whole = f"{greeting}\n{body}".replace("[Your Name]", "")
-    if _PLACEHOLDER.search(whole):
-        verdict.add("placeholder_left_in", _PLACEHOLDER.search(whole).group(0))      # type: ignore[union-attr]
+    placeholder_scope = f"{greeting}\n{body}\n{sign_off}"
+    if allow_signature_placeholder:
+        placeholder_scope = placeholder_scope.replace("[Your Name]", "")
+    placeholder_match = _PLACEHOLDER.search(placeholder_scope)
+    if placeholder_match:
+        verdict.add("placeholder_left_in", placeholder_match.group(0))
+    whole = f"{greeting}\n{body}"
     if _MARKDOWN.search(whole):
         verdict.add("not_plain_text", _MARKDOWN.search(whole).group(0).strip())     # type: ignore[union-attr]
 

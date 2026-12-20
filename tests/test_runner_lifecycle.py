@@ -123,7 +123,8 @@ def test_failed_fetches_never_count_as_misses(build_runner, connection, fake_sou
     run_once(runner, clock)
 
     fake_source.script("acme", failure)
-    for _ in range(6):   # same UTC day, so the dead-slug rule (2 distinct days) cannot kick in either
+    attempts = 4 if isinstance(failure, NotFoundError) else 6  # v23: 5 consecutive HTTP 404s auto-deactivate
+    for _ in range(attempts):   # same UTC day, so the dead-slug rule (2 distinct days) cannot kick in either
         summary = run_once(runner, clock, hours=1)
         assert summary.companies_failed == 1
     assert {row["status"] for row in connection.execute("SELECT status FROM jobs")} == {"open"}

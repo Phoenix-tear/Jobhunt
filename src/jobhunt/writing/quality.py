@@ -154,7 +154,8 @@ def _posting_runs(sentence: str, posting: str, min_run: int) -> bool:
 def check_quality(text: str, *, kind: str = "cover_letter", min_words: int | None = None,
                   max_words: int | None = None, extra_banned: tuple[str, ...] = (),
                   posting: str = "", facts: tuple[str, ...] | list[str] = (),
-                  profile_text: str = "") -> QualityReport:
+                  profile_text: str = "", question: str = "", company: str = "",
+                  role: str = "", other_text: str = "") -> QualityReport:
     """Run every check and collect warnings. Empty text is one warning."""
     report = QualityReport()
     body = text.strip()
@@ -287,8 +288,137 @@ def check_quality(text: str, *, kind: str = "cover_letter", min_words: int | Non
                 fact_tokens and ({t for t in re.findall(r"[A-Za-z0-9+#.]{4,}", sentence.lower())} & fact_tokens)
             ):
                 report.add("posting_marketing_copy", " ".join(sentence.split()[:12]))
-    _ = kind
+
+    # v23 Part E (c): "Why do you want to work here?" must open with company or role from posting
+    if kind == "answer" and is_why_here_question(question) and sentences:
+        first_low = sentences[0].lower()
+        comp_low = company.strip().lower()
+        role_low = role.strip().lower()
+        role_words = [w for w in re.findall(r"[a-z]{4,}", role_low) if w not in {"intern", "engineer", "developer"}]
+        has_company = bool(comp_low) and comp_low in first_low
+        has_role = bool(role_low) and (role_low in first_low or (role_words and all(w in first_low for w in role_words[:2])))
+        if (comp_low or role_low) and not (has_company or has_role):
+            report.add(
+                "why_here_missing_company_or_role",
+                f"first sentence must name {company or 'the company'} or {role or 'the role'}",
+            )
+
+    # v23 Part E (c/d): cover letter and answer for the same job must not repeat >50% of the same statistics
+    if other_text.strip():
+        share, shared = number_overlap_share(body, other_text)
+        if shared and share > 0.5:
+            rule = "answer_repeats_letter_stats" if kind == "answer" else "letter_repeats_answer_stats"
+            report.add(rule, f"{int(round(share * 100))}% of numbers overlap ({', '.join(sorted(shared)[:6])})")
     return report
 
 
-__all__ = ["CLICHES", "FILLER_OPENERS", "QualityReport", "check_quality", "split_sentences"]
+_WHY_HERE_RE = re.compile(
+    r"(?i)\bwhy\s+(?:do\s+you\s+want\s+to\s+work|would\s+you\s+like\s+to\s+work|are\s+you\s+interested|"
+    r"join\b|this\s+(?:role|company|team)|apply(?:ing)?\s+to\b)"
+)
+
+
+def is_why_here_question(question: str) -> bool:
+    return bool(question and _WHY_HERE_RE.search(question))
+
+
+_STAT_TOKEN = re.compile(r"\b\d[\d,]*(?:\.\d+)?(?:\s*%|[kKmM])?\b")
+
+
+def _normalized_stat_tokens(text: str) -> set[str]:
+    out: set[str] = set()
+    for match in _STAT_TOKEN.finditer(text or ""):
+        raw = re.sub(r"[\s,]", "", match.group(0)).lower()
+        # skip trivial single digits and calendar years like 2027
+        digits = re.sub(r"[^0-9.]", "", raw)
+        if not digits:
+            continue
+        try:
+            val = float(digits)
+        except ValueError:
+            continue
+        if val <= 1 or (1990 <= val <= 2035 and "%" not in raw and not raw.endswith(("k", "m"))):
+            continue
+        out.add(raw)
+    return out
+
+
+def number_overlap_share(primary_text: str, other_text: str) -> tuple[float, set[str]]:
+    """Share of statistics in `primary_text` that also appear in `other_text`."""
+    prim = _normalized_stat_tokens(primary_text)
+    if not prim:
+        return 0.0, set()
+    other = _normalized_stat_tokens(other_text)
+    shared = prim & other
+    return len(shared) / len(prim), shared
+
+
+_CLICHE_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\bexcited to leverage\b", re.IGNORECASE), "ready to use"),
+    (re.compile(r"\bleveraging\b", re.IGNORECASE), "using"),
+    (re.compile(r"\bleveraged\b", re.IGNORECASE), "used"),
+    (re.compile(r"\bleverage\b", re.IGNORECASE), "use"),
+    (re.compile(r"\bpassionate about\b", re.IGNORECASE), "focused on"),
+    (re.compile(r"\bpassionate\b", re.IGNORECASE), "committed"),
+    (re.compile(r"\bthrilled\b", re.IGNORECASE), "glad"),
+    (re.compile(r"\bdynamic\b", re.IGNORECASE), "collaborative"),
+    (re.compile(r"\bfast[- ]paced\b", re.IGNORECASE), "demanding"),
+    (re.compile(r"\bsynergy\b", re.IGNORECASE), "coordination"),
+    (re.compile(r"\bteam player\b", re.IGNORECASE), "collaborator"),
+    (re.compile(r"\bcutting[- ]edge\b", re.IGNORECASE), "modern"),
+)
+
+_REPEAT_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "evaluation": ("testing", "assessment", "benchmarking"),
+    "evaluations": ("tests", "assessments", "benchmarks"),
+    "evaluate": ("test", "assess", "measure"),
+    "pipeline": ("workflow", "system"),
+    "pipelines": ("workflows", "systems"),
+    "experience": ("work", "background"),
+    "project": ("system", "build"),
+    "built": ("created", "developed", "implemented"),
+    "system": ("service", "platform"),
+}
+
+
+def fix_cliches_and_repeats(text: str) -> str:
+    """Deterministic cliché and repeated-word fixer run before the edit call (zero LLM cost)."""
+    fixed = text
+    for pattern, replacement in _CLICHE_REPLACEMENTS:
+        def _match_case(m: re.Match[str], repl: str = replacement) -> str:
+            src = m.group(0)
+            if src[:1].isupper():
+                return repl[:1].upper() + repl[1:]
+            return repl
+        fixed = pattern.sub(_match_case, fixed)
+
+    # Replace 3rd+ occurrence of a repeated content word with a safe synonym (keeps first two intact)
+    counts: dict[str, int] = {}
+    for word, synonyms in _REPEAT_SYNONYMS.items():
+        pat = re.compile(rf"\b{re.escape(word)}\b", re.IGNORECASE)
+        matches = list(pat.finditer(fixed))
+        if len(matches) < REPEATED_WORD_LIMIT:
+            continue
+        counts[word] = 0
+        out_parts: list[str] = []
+        last_idx = 0
+        for m in matches:
+            counts[word] += 1
+            out_parts.append(fixed[last_idx:m.start()])
+            if counts[word] >= 3:
+                syn = synonyms[(counts[word] - 3) % len(synonyms)]
+                if m.group(0)[:1].isupper():
+                    syn = syn[:1].upper() + syn[1:]
+                out_parts.append(syn)
+            else:
+                out_parts.append(m.group(0))
+            last_idx = m.end()
+        out_parts.append(fixed[last_idx:])
+        fixed = "".join(out_parts)
+    return fixed
+
+
+__all__ = [
+    "CLICHES", "FILLER_OPENERS", "QualityReport", "check_quality",
+    "fix_cliches_and_repeats", "is_why_here_question", "number_overlap_share", "split_sentences",
+]

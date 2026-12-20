@@ -451,6 +451,8 @@ export interface SourceHealth {
   age_hours: number | null
   stale: boolean
   never_run: boolean
+  needs_setup?: boolean
+  setup_reason?: string | null
   fetch_count_today: number
   last_run: RunSummary | null
 }
@@ -526,12 +528,15 @@ export interface ScheduledTask {
   next_run_at: string | null
   missed_runs: number
   missed_warning: boolean
+  skipped_reason?: string | null
 }
 
 export interface ScheduleHealth {
   backend?: string
   tasks: ScheduledTask[]
   missed_runs?: Array<{ task: string; name: string; missed_runs: number }>
+  gmail_status?: 'ok' | 'auth_expired' | 'not_configured'
+  gmail_message?: string | null
   gmail_auth_expired: boolean
   gmail_auth_reason: string | null
   gmail_auth_since: string | null

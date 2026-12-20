@@ -44,6 +44,7 @@ function StatusDot({ ok, label }: { ok: boolean; label: string }) {
 
 function sourceStatus(source: SourceHealth): { tone: 'brand' | 'warn' | 'neutral'; label: string } {
   if (!source.enabled) return { tone: 'neutral', label: 'Disabled' }
+  if (source.needs_setup) return { tone: 'neutral', label: 'Needs setup' }
   if (source.never_run) return { tone: 'neutral', label: 'Never run' }
   if (source.stale) return { tone: 'warn', label: 'Stale' }
   if (source.last_success_at === null) return { tone: 'warn', label: 'No success yet' }
@@ -61,6 +62,9 @@ function SourceRow({ source }: { source: SourceHealth }) {
       </th>
       <td className="py-2.5 pr-3">
         <Chip tone={status.tone}>{status.label}</Chip>
+        {source.needs_setup && source.setup_reason ? (
+          <span className="mt-1 block text-xs text-text-muted">{source.setup_reason}</span>
+        ) : null}
       </td>
       <td className="py-2.5 pr-3 text-sm text-text">
         {source.last_success_at ? (

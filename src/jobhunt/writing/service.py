@@ -26,7 +26,7 @@ from jobhunt.tailoring.texdoc import escape_latex, plain
 from jobhunt.timeutil import to_iso, utc_now
 from jobhunt.writing import letter_prompts, staged
 from jobhunt.writing.copycheck import check_copying
-from jobhunt.writing.letter import split_letter, with_name
+from jobhunt.writing.letter import sign_letter, split_letter, with_name
 from jobhunt.writing.quality import check_quality
 from jobhunt.writing.staged_run import MAX_CALLS_PER_CLICK, StagedRun
 from jobhunt.writing.validator import parse_word_limit, validate_text, word_count
@@ -327,7 +327,8 @@ class WritingService:
                                     min_words=lower, max_words=upper)
             if verdict.ok:
                 accepted = True
-                result.text, result.cited, result.validation, result.source = text, cited, verdict.as_dict(), "model"
+                final_text = sign_letter(text, candidate_name(self.tailor)) if kind == "cover_letter" else text
+                result.text, result.cited, result.validation, result.source = final_text, cited, verdict.as_dict(), "model"
             else:
                 result.rejected_violations = verdict.violations
                 message = (message + " model text rejected by the validator: "
@@ -438,8 +439,16 @@ class WritingService:
                 self._store(result, key)
                 return result
 
+        counterpart_kind = "cover_letter" if kind == "answer" else "answer"
+        counterpart_row = self.connection.execute(
+            "SELECT text FROM generated_texts WHERE job_id = ? AND kind = ? AND source = 'model' ORDER BY id DESC LIMIT 1",
+            (job_id, counterpart_kind),
+        ).fetchone()
+        other_text = str(counterpart_row["text"] or "") if counterpart_row else ""
+
         run = StagedRun(self, result, job, job_view, facts, kind, question, lower, upper, plan_model, model, voice,
-                        profile_text=profile_basics(facts), contact_name=contact_name_in(job.description))
+                        profile_text=profile_basics(facts), contact_name=contact_name_in(job.description),
+                        other_text=other_text)
         if not model:
             run.note("no model configured (GEMINI_API_KEY missing or tailoring.llm_enabled is false)")
         else:

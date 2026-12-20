@@ -106,7 +106,7 @@ def _trigger_xml(trigger: Trigger, zone_name: str) -> list[str]:
 def task_xml(spec: TaskSpec, config: Config, *, python: str, arguments: str, working_directory: str) -> str:
     tz_name = resolved_timezone(config)
     triggers = [line for trigger in spec.triggers for line in _trigger_xml(trigger, tz_name)]
-    on_battery_blocked = "true" if spec.heavy else "false"
+    on_battery_blocked = "false"
     return f"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>

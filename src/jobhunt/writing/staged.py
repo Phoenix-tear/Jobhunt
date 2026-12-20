@@ -194,7 +194,7 @@ def judge_edit(original: str, edited: str, *, cited_ids: list[str], facts: dict[
         return EditVerdict(False, "the editor changed nothing")
     if letter:
         verdict = validate_letter(edited, cited_ids=cited_ids, facts=facts, job=job, profile_text=profile_text,
-                                  min_words=min_words, max_words=max_words)
+                                  min_words=min_words, max_words=max_words, allow_signature_placeholder=True)
     else:
         verdict = validate_text(edited, kind=kind, cited_ids=cited_ids, facts=facts, job=job, min_words=min_words,
                                 max_words=max_words)

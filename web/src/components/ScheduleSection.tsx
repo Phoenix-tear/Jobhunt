@@ -1,3 +1,5 @@
+import { useState } from 'react'
+import { useRunMissedTasks } from '../api/hooks'
 import type { ScheduleHealth } from '../api/types'
 import { formatDate, timeAgo } from '../lib/format'
 
@@ -11,15 +13,64 @@ function statusTone(status: string | null): string {
 export function ScheduleSection({ schedule }: { schedule: ScheduleHealth }) {
   const backendName = schedule.backend || 'windows_task_scheduler'
   const missedList = schedule.missed_runs || []
+  const runMissed = useRunMissedTasks()
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  const [catchupMessage, setCatchupMessage] = useState<string | null>(null)
+
+  const handleConfirmCatchup = () => {
+    setConfirmOpen(false)
+    setCatchupMessage(null)
+    runMissed.mutate(undefined, {
+      onSuccess: (res) => setCatchupMessage(res.reason || (res.started ? 'Catch-up started.' : 'No missed tasks to run.')),
+      onError: (err) => setCatchupMessage(err instanceof Error ? err.message : 'Failed to start catch-up.'),
+    })
+  }
 
   return (
     <section aria-label="Scheduled tasks" className="min-w-0 space-y-3">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-xs font-semibold uppercase tracking-wide text-text-muted">Scheduled tasks</h2>
-        <span className="rounded-md border border-border bg-surface-raised px-2 py-0.5 text-xs text-text">
-          Backend: <code className="font-mono font-medium">{backendName}</code>
-        </span>
+        <div className="flex items-center gap-2">
+          {missedList.length > 0 ? (
+            confirmOpen ? (
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-warning/40 bg-warning-soft px-2 py-1 text-xs text-on-warning-soft">
+                <span>Run missed non-paid tasks now?</span>
+                <button
+                  type="button"
+                  onClick={handleConfirmCatchup}
+                  className="rounded bg-accent px-2 py-0.5 font-semibold text-on-accent hover:opacity-90 cursor-pointer"
+                >
+                  Confirm
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmOpen(false)}
+                  className="rounded border border-border bg-surface px-2 py-0.5 font-medium text-text hover:bg-surface-raised cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </span>
+            ) : (
+              <button
+                type="button"
+                disabled={runMissed.isPending}
+                onClick={() => setConfirmOpen(true)}
+                className="rounded-md border border-border bg-surface-raised px-3 py-1 text-xs font-medium text-text hover:bg-surface-raised/80 disabled:opacity-50 cursor-pointer shadow-xs"
+              >
+                {runMissed.isPending ? 'Starting…' : 'Run missed tasks now'}
+              </button>
+            )
+          ) : null}
+          <span className="rounded-md border border-border bg-surface-raised px-2 py-0.5 text-xs text-text">
+            Backend: <code className="font-mono font-medium">{backendName}</code>
+          </span>
+        </div>
       </div>
+      {catchupMessage ? (
+        <p className="rounded-lg border border-border bg-surface-raised/40 px-3 py-2 text-xs text-text" role="status">
+          {catchupMessage}
+        </p>
+      ) : null}
       {missedList.length > 0 ? (
         <div role="alert" className="rounded-xl border border-warning/40 bg-warning-soft px-4 py-3 text-sm text-on-warning-soft shadow-xs">
           <p className="font-semibold text-warning">Missed runs detected ({missedList.length}):</p>
@@ -32,7 +83,9 @@ export function ScheduleSection({ schedule }: { schedule: ScheduleHealth }) {
       ) : null}
       {schedule.gmail_auth_expired ? (
         <div role="alert" className="rounded-xl border border-danger/40 bg-danger-soft px-4 py-3 text-sm text-on-danger-soft shadow-xs">
-          <p className="font-semibold text-on-danger-soft">Gmail authorization problem: e-mail ingest is being skipped.</p>
+          <p className="font-semibold text-on-danger-soft">
+            {schedule.gmail_message || "Gmail authorization expired. Run `jobhunt gmail-auth` (see SETUP.md; projects in Google's Testing mode get 7-day tokens)"}
+          </p>
           {schedule.gmail_auth_reason ? <p className="mt-1 text-xs">Reason: {schedule.gmail_auth_reason}</p> : null}
           <p className="mt-1.5 text-xs">
             Re-authorize with: <code className="rounded bg-surface px-1.5 py-0.5 font-mono border border-border">{schedule.gmail_reauth_command}</code>
@@ -68,7 +121,9 @@ export function ScheduleSection({ schedule }: { schedule: ScheduleHealth }) {
                 </td>
                 <td className="py-2.5 px-4 text-text font-mono text-xs">{task.next_run_at ? formatDate(task.next_run_at) + ' ' + task.next_run_at.slice(11, 16) + ' UTC' : '-'}</td>
                 <td className="py-2.5 px-4">
-                  {task.missed_warning ? (
+                  {task.skipped_reason ? (
+                    <span className="text-xs text-text-muted">skipped</span>
+                  ) : task.missed_warning ? (
                     <span role="alert" className="rounded-full bg-danger-soft border border-danger/40 px-2 py-0.5 text-xs font-semibold text-on-danger-soft">
                       missed {task.missed_runs}
                     </span>

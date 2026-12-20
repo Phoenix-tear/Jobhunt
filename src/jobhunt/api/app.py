@@ -13,6 +13,7 @@ Local-only by design (Spring Boot analogy: a servlet filter chain in front of th
 from __future__ import annotations
 
 import logging
+import os
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
@@ -139,6 +140,22 @@ def create_app(
                 scheduler.start()
             except Exception:
                 logger.exception("Failed to start in_app scheduler")
+
+        if (
+            migrate
+            and not getattr(app.state, "demo_mode", False)
+            and config.schedule.backend != "none"
+            and "PYTEST_CURRENT_TEST" not in os.environ
+            and os.environ.get("JOBHUNT_DISABLE_CATCHUP") != "1"
+        ):
+            try:
+                from jobhunt.schedule.catchup import start_catchup_in_background
+
+                outcome = start_catchup_in_background(config, trigger="app_start_catchup")
+                if outcome.get("started"):
+                    logger.info("startup catch-up: %s", outcome.get("reason"))
+            except Exception:  # noqa: BLE001 - never block app startup
+                logger.exception("startup catch-up failed")
 
         try:
             yield

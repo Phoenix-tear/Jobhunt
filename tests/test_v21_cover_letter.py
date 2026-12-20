@@ -131,7 +131,7 @@ def test_company_statistics_must_appear_verbatim_in_posting() -> None:
     ok_letter = (
         "Dear Acme Hiring Team,\n\n"
         "I built FinAgent in Python with 60 test cases for engineering teams. Over 2,500 companies trust Acme's platform.\n\n"
-        "Sincerely,\n[Your Name]"
+        "Sincerely,\nAlex Chen"
     )
     assert validate_letter(ok_letter, cited_ids=["F-1"], facts=facts, job=job).ok
 

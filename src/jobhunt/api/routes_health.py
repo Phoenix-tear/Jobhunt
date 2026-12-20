@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from datetime import datetime
 
@@ -162,11 +163,39 @@ def _triage_block(connection: sqlite3.Connection, config: Config, now: datetime)
     return TriageHealth(**data, calls_today=triage_calls_today(connection, now)) if data else None
 
 
+def _missing_feed_secrets(source_name: str) -> list[str]:
+    """Return missing required env-var names for a feed source without printing secret values."""
+    try:
+        from jobhunt.sources.feeds import FEED_SOURCE_CLASSES
+    except Exception:
+        return []
+    for cls in FEED_SOURCE_CLASSES:
+        if getattr(cls, "name", None) == source_name:
+            required = getattr(cls, "required_secrets", ()) or ()
+            return [key for key in required if not os.environ.get(key, "").strip()]
+    return []
+
+
 def build_health(connection: sqlite3.Connection, config: Config, now: datetime) -> Health:
     state_rows = {row["source"]: row for row in connection.execute("SELECT * FROM source_state")}
     runs = _latest_runs(connection)
     configured = {name for name, settings in config.sources.items() if settings.enabled}
     configured.add(GMAIL_SOURCE)
+
+    from jobhunt.schedule.health import (
+        GMAIL_EXPIRED_MESSAGE,
+        build_schedule_health,
+        local_gmail_status,
+    )
+
+    schedule = None
+    try:
+        schedule = ScheduleHealth(**build_schedule_health(connection, config, now))
+    except sqlite3.OperationalError:       # migration 013 not applied yet
+        schedule = None
+
+    gmail_state, gmail_message, _ = local_gmail_status(connection, config)
+    gmail_skipped = gmail_state != "ok"
 
     sources: list[SourceHealth] = []
     for name in sorted(configured | set(state_rows) | set(runs)):
@@ -175,13 +204,25 @@ def build_health(connection: sqlite3.Connection, config: Config, now: datetime) 
         age_hours = (now - parse_iso(last_success)).total_seconds() / 3600 if last_success else None
         enabled = name in configured
         never_run = state is None or state["last_run_at"] is None
+        missing_secrets = _missing_feed_secrets(name) if (enabled and never_run and name != GMAIL_SOURCE) else []
+        needs_setup = bool(missing_secrets)
+        setup_reason = f"Missing secret(s): {', '.join(missing_secrets)}" if missing_secrets else None
+        is_stale = (
+            enabled
+            and (age_hours is None or age_hours > STALE_AFTER_HOURS)
+            and not never_run
+            and not (name == GMAIL_SOURCE and gmail_skipped)
+        )
         sources.append(
             SourceHealth(
                 source=name, kind=_kind(name), enabled=enabled,  # type: ignore[arg-type]
                 last_run_at=state["last_run_at"] if state else None, last_success_at=last_success,
                 age_hours=round(age_hours, 1) if age_hours is not None else None,
-                stale=enabled and (age_hours is None or age_hours > STALE_AFTER_HOURS) and not never_run,
-                never_run=never_run, fetch_count_today=int(state["fetch_count_today"]) if state else 0,
+                stale=is_stale,
+                never_run=never_run,
+                needs_setup=needs_setup,
+                setup_reason=setup_reason,
+                fetch_count_today=int(state["fetch_count_today"]) if state else 0,
                 last_run=runs.get(name),
             )
         )
@@ -200,7 +241,12 @@ def build_health(connection: sqlite3.Connection, config: Config, now: datetime) 
             code="user_agent_contact_missing",
             message="user_agent_contact is empty in config.yaml: requests to job boards carry no way to reach you.",
         ))
-    if not gmail.token_file_exists:
+    if gmail_state == "auth_expired":
+        warnings.append(HealthWarning(
+            code="gmail_auth_expired",
+            message=GMAIL_EXPIRED_MESSAGE,
+        ))
+    elif not gmail.token_file_exists:
         warnings.append(HealthWarning(
             code="gmail_token_missing",
             message=f"No Gmail token found: run `{REAUTH_COMMAND}` (see SETUP.md) to ingest alert emails.",
@@ -210,38 +256,64 @@ def build_health(connection: sqlite3.Connection, config: Config, now: datetime) 
             code="gmail_scope_unexpected",
             message="The Gmail token does not carry exactly the read-only scope; delete it and run gmail-auth again.",
         ))
+
+    stale_items = [item for item in sources if item.stale]
+    if stale_items:
+        if len(stale_items) == 1:
+            one = stale_items[0]
+            warnings.append(HealthWarning(
+                code="source_stale",
+                message=f"{one.source} has not succeeded for {one.age_hours:.0f} h (threshold {STALE_AFTER_HOURS:.0f} h).",
+            ))
+        else:
+            last_ok_times = [item.last_success_at for item in stale_items if item.last_success_at]
+            last_ok_label = max(last_ok_times) if last_ok_times else "never"
+            names = ", ".join(item.source for item in stale_items)
+            warnings.append(HealthWarning(
+                code="source_stale",
+                message=f"{len(stale_items)} sources have not succeeded for more than {STALE_AFTER_HOURS:.0f} h "
+                        f"(last success {last_ok_label}): {names}",
+            ))
+
+    never_run_items = [
+        item for item in sources
+        if item.enabled and item.never_run and item.source != GMAIL_SOURCE and not item.needs_setup
+    ]
+    if never_run_items:
+        if len(never_run_items) == 1:
+            warnings.append(HealthWarning(
+                code="source_never_run",
+                message=f"{never_run_items[0].source} is enabled but has never run.",
+            ))
+        else:
+            warnings.append(HealthWarning(
+                code="source_never_run",
+                message=f"{len(never_run_items)} enabled sources have never run: "
+                        + ", ".join(item.source for item in never_run_items),
+            ))
+
+    seen_errors: set[str] = set()
     for item in sources:
-        if item.stale:
-            warnings.append(HealthWarning(
-                code="source_stale", message=f"{item.source} has not succeeded for {item.age_hours:.0f} h "
-                                             f"(threshold {STALE_AFTER_HOURS:.0f} h).",
-            ))
-        elif item.enabled and item.never_run and item.source != GMAIL_SOURCE:
-            warnings.append(HealthWarning(code="source_never_run", message=f"{item.source} is enabled but has never run."))
         if item.last_run and item.last_run.error_count and item.enabled and item.last_run.error_count >= 5:
-            warnings.append(HealthWarning(
-                code="source_errors", message=f"{item.source}: {item.last_run.error_count} errors in the last run "
-                                              f"({item.last_run.first_error})",
-            ))
-
-    schedule = None
-    try:
-        from jobhunt.schedule.health import build_schedule_health
-
-        schedule = ScheduleHealth(**build_schedule_health(connection, config, now))
-    except sqlite3.OperationalError:       # migration 013 not applied yet
-        schedule = None
-    if schedule is not None:
-        if schedule.gmail_auth_expired:
-            warnings.append(HealthWarning(
-                code="gmail_auth_expired",
-                message=f"Gmail authorization expired: ingest-email is being skipped. Re-authorize with: "
-                        f"{schedule.gmail_reauth_command}"))
-        for task in schedule.tasks:
-            if task.missed_warning:
+            err_key = f"{item.source}:{item.last_run.first_error or ''}"
+            if err_key not in seen_errors:
+                seen_errors.add(err_key)
                 warnings.append(HealthWarning(
-                    code="scheduled_task_missed",
-                    message=f"{task.name} missed {task.missed_runs} runs (last success {task.last_ok_at or 'never'})."))
+                    code="source_errors",
+                    message=f"{item.source}: {item.last_run.error_count} errors in the last run ({item.last_run.first_error})",
+                ))
+
+    if schedule is not None:
+        missed_tasks = [task for task in schedule.tasks if task.missed_warning and not task.skipped_reason]
+        if missed_tasks:
+            summary = ", ".join(
+                f"{t.name} ({t.missed_runs}, last ok {t.last_ok_at or 'never'})"
+                for t in missed_tasks
+            )
+            warnings.append(HealthWarning(
+                code="scheduled_task_missed",
+                message=f"{len(missed_tasks)} scheduled task(s) missed runs: {summary}",
+            ))
 
     matching = _matching_health(connection, config, now)
     budget_forecast = matching.budget_forecast if matching else None
@@ -463,6 +535,14 @@ def post_triage_llm_run(db: WriteDb, config: ConfigDep) -> dict[str, Any]:
         gemini_client=gemini_client,
     )
     return res
+
+
+@router.post("/health/run-missed", summary="Catch up missed non-paid scheduled tasks in the background")
+def post_run_missed_tasks(config: ConfigDep) -> dict[str, Any]:
+    """Trigger catch-up for missed non-paid scheduled tasks (never runs paid Gemini work unless budget & billing OK)."""
+    from jobhunt.schedule.catchup import start_catchup_in_background
+
+    return start_catchup_in_background(config, trigger="health_manual_catchup")
 
 
 @router.get("/health/doctor")

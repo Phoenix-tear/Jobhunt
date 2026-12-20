@@ -123,7 +123,8 @@ def test_the_test_letter_passes_the_letter_validator_and_copy_detection(bases, c
     profile = profile_basics({k: v for k, v in facts.items() if v.kind == "education"})
     words = len(split_letter(LETTER)[1].split())
     assert 220 <= words <= 300, words
-    verdict = validate_letter(LETTER, cited_ids=cited, facts=facts, job=JOB_VIEW, profile_text=profile, min_words=220, max_words=300)
+    verdict = validate_letter(LETTER, cited_ids=cited, facts=facts, job=JOB_VIEW, profile_text=profile,
+                              min_words=220, max_words=300, allow_signature_placeholder=True)
     assert verdict.ok, verdict.violations
     copy = check_copying(split_letter(LETTER)[1], facts=[facts[c].text for c in cited], posting=DESCRIPTION)
     assert copy.ok, copy.violations
@@ -136,8 +137,10 @@ def violations_of(bases, body, **kwargs):  # noqa: ANN001, ANN201
     facts = {f.id: f for f in bases.merged if bases.ticked.get(f.id)}
     cited = kwargs.pop("cited", [ids_for(bases)["agent"], ids_for(bases)["chroma"]])
     job = {**JOB_VIEW, **kwargs.pop("job", {})}
+    allow_sig = kwargs.pop("allow_signature_placeholder", True)
     text = f"{GREETING}\n\n{body}\n\nSincerely,\n[Your Name]"
-    return {v["rule"] for v in validate_letter(text, cited_ids=cited, facts=facts, job=job, **kwargs).violations}
+    return {v["rule"] for v in validate_letter(text, cited_ids=cited, facts=facts, job=job,
+                                               allow_signature_placeholder=allow_sig, **kwargs).violations}
 
 
 def test_dropping_numbers_rewording_and_naming_the_postings_technologies_are_fine(bases) -> None:  # noqa: ANN001
@@ -170,9 +173,10 @@ def test_a_number_matches_by_value_and_two_projects_is_fine_when_two_are_cited(b
     assert "spelled_number_not_in_evidence" in violations_of(bases, "I built three agents.", cited=[ids["agent"]])
 
 
-def test_the_signature_placeholder_is_the_only_placeholder_allowed(bases) -> None:  # noqa: ANN001
+def test_the_signature_placeholder_is_rejected_unless_pre_signing_draft(bases) -> None:  # noqa: ANN001
     assert "placeholder_left_in" in violations_of(bases, "I built an agent. [Insert company] is a fit.")
-    assert "placeholder_left_in" not in violations_of(bases, "I built an agent.")
+    assert "placeholder_left_in" in violations_of(bases, "I built an agent.", allow_signature_placeholder=False)
+    assert "placeholder_left_in" not in violations_of(bases, "I built an agent.", allow_signature_placeholder=True)
 
 
 # --- copy detection ---------------------------------------------------------------------------------------------------------
@@ -254,7 +258,7 @@ def test_plan_write_edit_with_the_app_fixing_greeting_and_sign_off(connection, v
     client = Scripted([plan_answer(bases), write_answer(bases, wrong), {"text": f"{GREETING}\n\n{edited}\n\nSincerely,\n[Your Name]"}])
     result = service_for(connection, vcfg, bases, client).cover_letter(make_job(connection))
     assert client.calls == 3 and [s["stage"] for s in result.stages] == ["plan", "write", "edit"]
-    assert result.source == "model" and result.text.startswith(GREETING) and result.text.endswith("Sincerely,\n[Your Name]")
+    assert result.source == "model" and result.text.startswith(GREETING) and "[Your Name]" not in result.text
     assert "Hi team" not in result.text and "Best wishes" not in result.text
     assert result.plan["company_paragraph"] is True and result.validation["ok"] and result.validation["copy_check"]["ok"]
     assert abs(result.cost_usd - sum(s["cost_usd"] for s in result.stages)) < 1e-9
@@ -272,21 +276,19 @@ def test_without_company_information_in_the_posting_the_company_paragraph_is_off
     assert "COMPANY PARAGRAPH: no" in user_prompts(client)[0] and "COMPANY INFORMATION" not in user_prompts(client)[0]
 
 
-def test_the_ladder_retries_the_same_model_with_the_reasons_then_the_flash_model(connection, vcfg, bases) -> None:  # noqa: ANN001, F811
+def test_the_ladder_retries_the_same_model_with_the_reasons_once(connection, vcfg, bases) -> None:  # noqa: ANN001, F811
     invented = LETTER.replace("rose from 65% to 85%", "rose from 65% to 85% and then to 91%")
-    copied = LETTER.replace("The posting describes a team that wants robots to be easier to program",
-                            "Our mission is to make robots easier to program and we are hiring an AI Engineer")
-    client = Scripted([plan_answer(bases), write_answer(bases, invented), write_answer(bases, copied), write_answer(bases),
+    client = Scripted([plan_answer(bases), write_answer(bases, invented), write_answer(bases),
                        {"text": LETTER.replace("a chance to", "an opportunity to")}])
     result = service_for(connection, vcfg, bases, client).cover_letter(make_job(connection))
     models = [m for m, kw in client.seen]
-    assert models == ["gemini-3.8-flash", "gemini-2.5-pro", "gemini-2.5-pro", "gemini-3.8-flash", "gemini-3.8-flash"] or \
-        models[1:4] == ["gemini-2.5-pro", "gemini-2.5-pro", "gemini-3.8-flash"], models
+    # v23 Part E: retries capped at ONE (plan + write + 1 retry write + edit)
+    assert models[1:3] == ["gemini-2.5-pro", "gemini-2.5-pro"], models
     prompts = user_prompts(client)
     assert "Your previous draft was rejected" not in prompts[0]
+    assert "COMMON REJECTIONS TO AVOID ON THE FIRST DRAFT" in prompts[0]
     assert "which is not in the evidence: remove it" in prompts[1] and "91" in prompts[1]
-    assert "copied eight or more words" in prompts[2]
-    assert result.source == "model" and result.calls <= 6
+    assert result.source == "model" and result.calls <= 4
 
 
 def test_when_every_rung_fails_the_click_ends_with_the_reason_and_an_outline_never_a_template(connection, vcfg, bases) -> None:  # noqa: ANN001, F811
@@ -296,7 +298,7 @@ def test_when_every_rung_fails_the_click_ends_with_the_reason_and_an_outline_nev
     assert result.source == "outline" and result.text.startswith("Facts outline for this job (not a cover letter)")
     assert "Work from my projects" not in result.text and "Dear " not in result.text
     assert "no letter was produced: every draft was rejected by the checks" in result.message and "91" in result.message
-    assert client.calls == 4 and result.calls == 4                      # plan + three write rungs, no edit of a rejected draft
+    assert client.calls == 3 and result.calls == 3                      # plan + two write rungs (retry cap 1), no edit of a rejected draft
     assert all("- [" in line for line in result.text.splitlines()[3:])
 
 
@@ -305,12 +307,12 @@ def test_max_tokens_is_cut_off_even_when_the_json_parses_and_is_never_accepted(c
         return GenerateResult(text=json.dumps(write_answer(bases)), input_tokens=900, output_tokens=1200, thinking_tokens=100,
                               finish_reason="MAX_TOKENS")
 
-    client = Scripted([plan_answer(bases), write_answer(bases), write_answer(bases), write_answer(bases)],
-                      replace={1: cut, 2: cut, 3: cut})
+    client = Scripted([plan_answer(bases), write_answer(bases), write_answer(bases)],
+                      replace={1: cut, 2: cut})
     result = service_for(connection, vcfg, bases, client).cover_letter(make_job(connection))
     assert result.source == "outline" and "was cut off" in result.message
     writes = [s for s in result.stages if s["stage"] == "write"]
-    assert len(writes) == 3 and all(s["accepted"] is False and "cut off" in s["note"] for s in writes)
+    assert len(writes) == 2 and all(s["accepted"] is False and "cut off" in s["note"] for s in writes)
     assert all(s["cost_usd"] > 0 for s in writes)                      # a cut-off call still cost money and is shown
     assert "Your previous attempt failed because the answer was cut off" in user_prompts(client)[1]
 

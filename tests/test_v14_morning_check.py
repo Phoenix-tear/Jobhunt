@@ -96,7 +96,16 @@ def test_morning_check_healthy(tmp_path: Path) -> None:
     conn.row_factory = sqlite3.Row
     _init_mock_db(conn)
 
+    import dataclasses
     cfg = load_config()
+    cfg = dataclasses.replace(
+        cfg,
+        email=dataclasses.replace(
+            cfg.email,
+            credentials_file=str(tmp_path / "no_credentials.json"),
+            token_file=str(tmp_path / "no_token.json"),
+        ),
+    )
     now = datetime(2026, 10, 31, 9, 45, tzinfo=timezone.utc)
     out_file = tmp_path / "morning_check.txt"
 
@@ -131,7 +140,16 @@ def test_morning_check_flags_failures(tmp_path: Path) -> None:
     conn.row_factory = sqlite3.Row
     _init_mock_db(conn)
 
+    import dataclasses
     cfg = load_config()
+    cfg = dataclasses.replace(
+        cfg,
+        email=dataclasses.replace(
+            cfg.email,
+            credentials_file=str(tmp_path / "no_credentials.json"),
+            token_file=str(tmp_path / "no_token.json"),
+        ),
+    )
     now = datetime(2026, 10, 31, 9, 45, tzinfo=timezone.utc)
     out_file = tmp_path / "morning_check.txt"
 
@@ -159,7 +177,16 @@ def test_morning_check_unconfigured_gmail_and_uninstalled_tasks_ignored(tmp_path
     conn.row_factory = sqlite3.Row
     _init_mock_db(conn)
 
+    import dataclasses
     cfg = load_config()
+    cfg = dataclasses.replace(
+        cfg,
+        email=dataclasses.replace(
+            cfg.email,
+            credentials_file=str(tmp_path / "no_credentials.json"),
+            token_file=str(tmp_path / "no_token.json"),
+        ),
+    )
     now = datetime(2026, 10, 31, 9, 45, tzinfo=timezone.utc)
     out_file = tmp_path / "morning_check.txt"
 
@@ -181,7 +208,16 @@ def test_morning_check_never_counts_future_or_pre_install_runs_as_missed(tmp_pat
     conn.row_factory = sqlite3.Row
     _init_mock_db(conn)
 
+    import dataclasses
     cfg = load_config()
+    cfg = dataclasses.replace(
+        cfg,
+        email=dataclasses.replace(
+            cfg.email,
+            credentials_file=str(tmp_path / "no_credentials.json"),
+            token_file=str(tmp_path / "no_token.json"),
+        ),
+    )
     # Check at 05:32 UTC before 06:30 ingest
     now = datetime(2026, 10, 31, 5, 32, tzinfo=timezone.utc)
     out_file = tmp_path / "morning_check.txt"

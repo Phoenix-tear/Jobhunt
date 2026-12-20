@@ -171,6 +171,7 @@ def get_project_endpoint(
         "status": "ok",
         "project": d,
         "facts": facts,
+        "suggested_stack": [] if project.stack else extractor.derive_tech_stack_from_writeup(project.detail_text),
     }
 
 
@@ -205,6 +206,7 @@ def update_project_endpoint(
         "status": "ok",
         "project": d,
         "facts": facts,
+        "suggested_stack": [] if project.stack else extractor.derive_tech_stack_from_writeup(project.detail_text),
     }
 
 

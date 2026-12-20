@@ -932,6 +932,29 @@ function ProjectEditorView({ projectId, isNew, onClose, onSaved }: ProjectEditor
                   ))}
                 </div>
               )}
+              {parsedStack.length === 0 && (() => {
+                const suggested = (
+                  (reviewResult as { suggested_stack?: string[] } | null)?.suggested_stack ??
+                  (projectQuery.data as { suggested_stack?: string[] } | undefined)?.suggested_stack ??
+                  []
+                ).filter(Boolean)
+                if (suggested.length === 0) return null
+                return (
+                  <div className="mt-1.5 rounded-md border border-warning/40 bg-warning-soft p-2 text-[11px] text-on-warning-soft space-y-1.5">
+                    <p>
+                      Tech stack is empty: derived from the write-up, confirm?{' '}
+                      <span className="font-mono font-semibold">{suggested.join(', ')}</span>
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setStackText(suggested.join(', '))}
+                      className="rounded border border-border bg-surface px-2 py-0.5 text-[10px] font-semibold text-text hover:bg-surface-raised cursor-pointer"
+                    >
+                      Use derived tech stack
+                    </button>
+                  </div>
+                )
+              })()}
             </div>
 
             <div>
@@ -1169,18 +1192,24 @@ function ProjectEditorView({ projectId, isNew, onClose, onSaved }: ProjectEditor
               <span className="text-xs font-semibold text-on-danger-soft">
                 ✕ {reviewResult.rejected_count} Rejected by rules
               </span>
-              {reviewResult.valid_candidates.length > 0 && (
-                <button
-                  type="button"
-                  onClick={handleApproveAllValid}
-                  disabled={approveAllMutation.isPending}
-                  className={BUTTON_PRIMARY}
-                >
-                  {approveAllMutation.isPending
-                    ? 'Approving…'
-                    : `Approve All Valid (${reviewResult.valid_candidates.filter((vc) => !(vc.warnings && vc.warnings.length > 0)).length})`}
-                </button>
-              )}
+              {reviewResult.valid_candidates.length > 0 && (() => {
+                const totalValid = reviewResult.valid_candidates.length
+                const cleanCount = reviewResult.valid_candidates.filter((vc) => !(vc.warnings && vc.warnings.length > 0)).length
+                const label =
+                  cleanCount === totalValid
+                    ? `Approve All Valid (${totalValid})`
+                    : `Approve All Valid (${cleanCount} of ${totalValid})`
+                return (
+                  <button
+                    type="button"
+                    onClick={handleApproveAllValid}
+                    disabled={approveAllMutation.isPending}
+                    className={BUTTON_PRIMARY}
+                  >
+                    {approveAllMutation.isPending ? 'Approving…' : label}
+                  </button>
+                )
+              })()}
             </div>
           </div>
 

@@ -525,12 +525,13 @@ class SystemDoctor:
                 message="Optional (not configured)",
                 hint="To ingest jobs from email alerts, follow SETUP.md to configure credentials.json and run jobhunt gmail-auth",
             )
+        from jobhunt.schedule.health import GMAIL_EXPIRED_MESSAGE
         return DoctorCheck(
             id="gmail",
             name="Gmail Integration",
             status="warn",
-            message=f"Gmail configured but unusable: {reason}",
-            hint="Run `jobhunt gmail-auth` to re-authorize Gmail access",
+            message=f"{GMAIL_EXPIRED_MESSAGE} ({reason})",
+            hint="Run `jobhunt gmail-auth` to re-authorize Gmail access (projects in Google's Testing mode get 7-day tokens)",
         )
 
 

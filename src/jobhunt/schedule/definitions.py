@@ -351,6 +351,44 @@ def next_occurrence(spec: TaskSpec, now: datetime, zone_name: str) -> datetime |
     return upcoming[0] if upcoming else None
 
 
+DEFAULT_MISSED_WINDOW_DAYS = 7
+DEFAULT_MISSED_CAP = 14
+
+
+def count_missed_runs(
+    spec: TaskSpec,
+    last_ok_at: datetime | str | None,
+    now: datetime,
+    zone_name: str,
+    *,
+    max_days: int = DEFAULT_MISSED_WINDOW_DAYS,
+    cap: int = DEFAULT_MISSED_CAP,
+    skipped_reason: str | None = None,
+) -> int:
+    """Single canonical definition of missed runs used by Health, schedule-status, doctor, and morning check.
+
+    Counts due occurrences strictly after `max(last_ok_at, now - max_days)` up to `now`, capped at `cap`.
+    When `skipped_reason` is non-empty (e.g. Gmail not configured or auth expired), returns 0.
+    If the task has never succeeded (`last_ok_at is None`), returns 0.
+    """
+    if skipped_reason:
+        return 0
+    if last_ok_at is None:
+        return 0
+    if isinstance(last_ok_at, str):
+        from jobhunt.timeutil import parse_iso
+        last_ok_dt = parse_iso(last_ok_at)
+    else:
+        last_ok_dt = last_ok_at
+    window_start = now - timedelta(days=max_days)
+    if last_ok_dt >= window_start:
+        # The due time right after the last success is not "missed" until a full interval has passed.
+        raw = max(0, len(occurrences(spec, last_ok_dt, now, zone_name)) - 1)
+    else:
+        raw = len(occurrences(spec, window_start, now, zone_name))
+    return min(raw, cap)
+
+
 def describe_triggers(spec: TaskSpec, zone_name: str) -> str:
     resolved = resolved_timezone(zone_name)
     parts = []
@@ -365,7 +403,7 @@ def describe_triggers(spec: TaskSpec, zone_name: str) -> str:
 
 
 __all__ = [
-    "COMMON_TIMEZONES", "EMAIL_ANCHOR", "Step", "TaskSpec", "Trigger", "WEEKDAYS",
-    "build_task_specs", "describe_triggers", "detect_local_timezone", "format_utc_reset_in_tz",
-    "local_time", "next_occurrence", "occurrences", "resolved_timezone", "zone",
+    "COMMON_TIMEZONES", "DEFAULT_MISSED_CAP", "DEFAULT_MISSED_WINDOW_DAYS", "EMAIL_ANCHOR", "Step", "TaskSpec",
+    "Trigger", "WEEKDAYS", "build_task_specs", "count_missed_runs", "describe_triggers", "detect_local_timezone",
+    "format_utc_reset_in_tz", "local_time", "next_occurrence", "occurrences", "resolved_timezone", "zone",
 ]

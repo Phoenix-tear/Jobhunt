@@ -69,7 +69,9 @@ for _group in _TECH_ALIASES_RAW:
         TECH_ALIASES[item.lower()] = _s
 
 _FIRST_PERSON = re.compile(r"\b(i|me|my|myself|we|us|our|ourselves)\b", re.IGNORECASE)
-_MARKUP = re.compile(r"[{}\\$<>]|\*\*|`|\[[^\]]*\]\([^)]*\)|<[^>]+>")
+# Allow plain characters such as $, %, &, # (escaped safely by the LaTeX renderer);
+# reject backslashes, braces, HTML tags, markdown bold/code/links.
+_MARKUP = re.compile(r"[{}\\]|\*\*|`|\[[^\]]*\]\([^)]*\)|<[^>]+>")
 
 # Common past-tense action verbs allowed at the start of a fact
 _PAST_ACTION_VERBS = frozenset({
@@ -93,6 +95,7 @@ _CLAIM_WORDS = (
     (re.compile(r"\bfounded\b", re.I), "founded", re.compile(r"\bfounded\b", re.I)),
     (re.compile(r"\breduced\s+by\b", re.I), "reduced by", re.compile(r"\breduced\s+by\b", re.I)),
     (re.compile(r"\bproduction\b", re.I), "production", re.compile(r"\bproduction\b", re.I)),
+    (re.compile(r"\baverag(?:e|ed|ing)\b", re.I), "average/averaging", re.compile(r"\b(?:average|avg|mean)\b", re.I)),
     (re.compile(r"\b\d+(?:[kKmM+]|\s*(?:k|m|million|thousand))?\s+users\b", re.I), "users with numbers", re.compile(r"\b\d+(?:[kKmM+]|\s*(?:k|m|million|thousand))?\s+users\b", re.I)),
 )
 
@@ -245,6 +248,16 @@ def find_unrecognised_terms(texts: list[str], detail_text: str, stack: list[str]
                 loose = r"[\W_]*".join(re.escape(ch) for ch in variant)
                 if re.search(r"(?<![a-z0-9])" + loose + r"(?![a-z0-9])", lowered):
                     return True
+        # Prefix / model-family match (case-insensitive): e.g. "Qwen" vs "qwen2.5:7b-instruct", "Llama" vs "llama3.1:8b"
+        raw_low = term.lower().strip()
+        if len(raw_low) >= 3 and raw_low.isalpha():
+            if re.search(rf"(?<![a-z0-9]){re.escape(raw_low)}(?=\d|[-_.:/])", lowered):
+                return True
+        for pool_tok in present_pool:
+            if len(key) >= 3 and pool_tok.startswith(key):
+                suffix = pool_tok[len(key):]
+                if suffix and (suffix[0].isdigit() or len(key) >= 5):
+                    return True
         return False
 
     found: list[str] = []
@@ -345,7 +358,9 @@ class ProjectFactValidator:
                 if num in {"1", "2", "3"} and num not in norm_writeup:
                     continue
                 if not _number_matches(num, detail_text):
-                    problems.append(f"Contains number/metric '{num}' in {label} not found in the write-up.")
+                    problems.append(
+                        f"Contains number/metric '{num}' in {label}: number not in write-up; derived numbers must be written in the write-up."
+                    )
                     rule_broken = rule_broken or "invented_number"
 
         # Rule 2b: Technology or product names must appear in write-up or stack

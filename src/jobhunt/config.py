@@ -236,6 +236,7 @@ class ScheduleSettings:
     discover_time: str = "03:00"
     morning_check_time: str | None = None
     wake_to_run: bool = False              # wake the computer for a task (off: it runs at the next wake / logon)
+    skip_heavy_on_battery: bool = False    # False: catch-up runs after wake still execute on laptop battery
     execution_limit_hours: int = 3         # stop a task that runs longer
     missed_runs_warning: int = 2           # Health shows red when a task missed more than this many runs
     heavy_lock_wait_minutes: int = 120     # how long a heavy task waits for the lock before it gives up

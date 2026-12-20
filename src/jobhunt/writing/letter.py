@@ -63,7 +63,7 @@ def format_graduation_phrase(raw: Any) -> str:
     return f"expected to graduate in {cleaned}" if cleaned else ""
 
 
-def normalise_letter(text: str, greeting: str) -> str:
+def normalise_letter(text: str, greeting: str, *, signature: str = SIGNATURE_PLACEHOLDER) -> str:
     """The letter with the app's greeting, its body untouched (modulo duplicated 'in Expected'), and exact sign-off."""
     _, body, _ = split_letter(text)
     body = re.sub(
@@ -72,16 +72,35 @@ def normalise_letter(text: str, greeting: str) -> str:
         body,
         flags=re.IGNORECASE,
     )
-    return f"{greeting}\n\n{body}\n\n{SIGN_OFF}\n{SIGNATURE_PLACEHOLDER}"
+    return f"{greeting}\n\n{body}\n\n{SIGN_OFF}\n{signature}"
 
 
 def body_word_count(text: str) -> int:
     return len(split_letter(text)[1].split())
 
 
+_SIGNATURE_PLACEHOLDER_RE = re.compile(
+    r"\[(?:your|candidate|full|my|applicant|sender)?\s*name\]",
+    re.IGNORECASE,
+)
+
+
 def with_name(text: str, name: str) -> str:
     """The exported letter: the placeholder replaced by the real name (the model never sees the name)."""
-    return text.replace(SIGNATURE_PLACEHOLDER, name)
+    return sign_letter(text, name)
+
+
+def sign_letter(text: str, name: str) -> str:
+    """Replace any signature placeholder (`[Your Name]`, `[Name]`, `[Candidate Name]`, etc.) with `name`.
+
+    Idempotent: a letter already signed with `name` is returned unchanged.
+    """
+    clean_name = (name or "").strip()
+    if not clean_name:
+        return text
+    signed = text.replace(SIGNATURE_PLACEHOLDER, clean_name)
+    signed = _SIGNATURE_PLACEHOLDER_RE.sub(clean_name, signed)
+    return signed
 
 
 def evidence_note(label: str, fact_text: str) -> str:
@@ -113,5 +132,5 @@ def posting_mentions_company(description: str, company: str) -> bool:
 
 
 __all__ = ["SIGN_OFF", "body_word_count", "company_sentences", "evidence_note", "format_graduation_phrase",
-           "format_graduation_value", "greeting_line", "normalise_letter", "posting_mentions_company", "split_letter",
-           "with_name"]
+           "format_graduation_value", "greeting_line", "normalise_letter", "posting_mentions_company", "sign_letter",
+           "split_letter", "with_name"]
