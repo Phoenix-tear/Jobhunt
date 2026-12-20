@@ -40,6 +40,73 @@ _AMBIGUOUS_TECH = frozenset({"express", "go", "swift", "rust", "spring", "unity"
                              "bash", "c", "r", "ant", "maven", "kotlin", "spark", "flask", "node", "next", "react"})
 _TITLE_WORDS = ("Senior", "Lead", "Principal", "Staff", "Head", "Manager", "Director", "Architect", "Chief", "VP")
 
+# Country/region -> demonym/language tokens allowed when present in job location or posting description.
+_COUNTRY_DEMONYMS: dict[str, tuple[str, ...]] = {
+    "india": ("indian", "hindi", "bengali", "tamil", "telugu", "marathi", "kannada", "malayalam", "gujarati", "punjabi"),
+    "germany": ("german",),
+    "france": ("french",),
+    "japan": ("japanese",),
+    "china": ("chinese", "mandarin", "cantonese"),
+    "korea": ("korean",),
+    "spain": ("spanish",),
+    "italy": ("italian",),
+    "portugal": ("portuguese",),
+    "brazil": ("brazilian", "portuguese"),
+    "russia": ("russian",),
+    "netherlands": ("dutch",),
+    "sweden": ("swedish",),
+    "norway": ("norwegian",),
+    "denmark": ("danish",),
+    "finland": ("finnish",),
+    "poland": ("polish",),
+    "ireland": ("irish",),
+    "scotland": ("scottish",),
+    "england": ("english",),
+    "britain": ("british", "english"),
+    "uk": ("british", "english"),
+    "us": ("american",),
+    "usa": ("american",),
+    "canada": ("canadian",),
+    "australia": ("australian",),
+    "singapore": ("singaporean",),
+    "taiwan": ("taiwanese",),
+    "vietnam": ("vietnamese",),
+    "thailand": ("thai",),
+    "indonesia": ("indonesian",),
+    "malaysia": ("malaysian",),
+    "philippines": ("filipino", "tagalog"),
+    "israel": ("israeli", "hebrew"),
+    "turkey": ("turkish",),
+    "mexico": ("mexican", "spanish"),
+    "europe": ("european",),
+    "asia": ("asian",),
+    "africa": ("african",),
+}
+_KNOWN_DEMONYMS = frozenset(d for values in _COUNTRY_DEMONYMS.values() for d in values)
+_LANGUAGE_PHRASE = re.compile(r"\b([A-Za-z]{3,20})\s+languages?\b", re.IGNORECASE)
+
+
+def _location_and_posting_demonyms(location: str, description: str) -> set[str]:
+    """Allow demonyms and language names grounded in the job's location or posting text (v24 Part D)."""
+    allowed: set[str] = set()
+    loc_low = location.lower()
+    desc_low = description.lower()
+    combined = f"{loc_low} {desc_low}"
+    for place, demonyms in _COUNTRY_DEMONYMS.items():
+        if re.search(rf"\b{re.escape(place)}\b", combined):
+            allowed.update(demonyms)
+    if "united kingdom" in combined:
+        allowed.update(_COUNTRY_DEMONYMS["uk"])
+    if "united states" in combined:
+        allowed.update(_COUNTRY_DEMONYMS["us"])
+    # Include demonyms/language adjectives explicitly appearing in the posting (e.g. "Indian languages")
+    for dem in _KNOWN_DEMONYMS:
+        if re.search(rf"\b{re.escape(dem)}\b", combined):
+            allowed.add(dem)
+    for m in _LANGUAGE_PHRASE.finditer(combined):
+        allowed.add(m.group(1).lower())
+    return allowed
+
 
 @dataclass
 class WritingVerdict:
@@ -226,7 +293,8 @@ def validate_text(
     allowed_vocab = vocabulary([source_text]) | {w.lower() for w in company_tokens} | \
         {canonical(w) for w in company_tokens} | {w.lower() for w in job_title_words} | \
         {w.lower() for w in re.findall(r"[A-Za-z]+", job.get("location", ""))} | _SAFE_WORDS | \
-        {w.lower() for w in re.findall(r"[A-Za-z]+", job.get("question", ""))}
+        {w.lower() for w in re.findall(r"[A-Za-z]+", job.get("question", ""))} | \
+        _location_and_posting_demonyms(job.get("location", ""), job.get("description", ""))
     allowed_vocab |= {part for word in list(allowed_vocab) for part in re.split(r"[/]", word) if part}   # "PostgreSQL/pgvector"
     for term in sorted(_technical_tokens(body)):
         if term in _AMBIGUOUS_TECH and not re.search(rf"(?<=[a-z,;] ){re.escape(term.capitalize())}\b", body):
@@ -363,7 +431,8 @@ def validate_letter(
     # technologies, tools and proper names must be somewhere in the evidence (the posting counts)
     company_tokens = set(re.findall(r"[A-Za-z0-9+#.]+", job.get("company", "")))
     allowed_vocab = vocabulary([evidence]) | {w.lower() for w in company_tokens} | {canonical(w) for w in company_tokens} | \
-        {w.lower() for w in job_title_words} | _SAFE_WORDS
+        {w.lower() for w in job_title_words} | _SAFE_WORDS | \
+        _location_and_posting_demonyms(job.get("location", ""), job.get("description", ""))
     allowed_vocab |= {part for word in list(allowed_vocab) for part in re.split(r"[/]", word) if part}
     for term in sorted(_technical_tokens(body)):
         if term in _AMBIGUOUS_TECH and not re.search(rf"(?<=[a-z,;] ){re.escape(term.capitalize())}\b", body):

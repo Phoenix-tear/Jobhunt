@@ -56,6 +56,7 @@ export function SettingsPage() {
   const [ingestTimes, setIngestTimes] = useState('')
   const [matchTime, setMatchTime] = useState('')
   const [scheduleTimezone, setScheduleTimezone] = useState('auto')
+  const [skipHeavyOnBattery, setSkipHeavyOnBattery] = useState(false)
 
   // 9. Gmail state
   const [gmailStatus, setGmailStatus] = useState<any>(null)
@@ -123,6 +124,7 @@ export function SettingsPage() {
         setIngestTimes((res.ingest_times || []).join(', '))
         setMatchTime(res.match_time || '')
         setScheduleTimezone(res.configured_timezone || res.timezone || 'auto')
+        setSkipHeavyOnBattery(Boolean(res.skip_heavy_on_battery))
       })
       .catch(() => {})
 
@@ -165,6 +167,7 @@ export function SettingsPage() {
           ingest_times: ingestTimes.split(/[,\s]+/).filter(Boolean),
           match_time: matchTime.trim(),
           timezone: scheduleTimezone,
+          skip_heavy_on_battery: skipHeavyOnBattery,
         }),
       })
       setMessage({ text: 'Schedule saved. Run `jobhunt schedule-install` again to apply it to the system scheduler.', tone: 'ok' })
@@ -723,6 +726,21 @@ export function SettingsPage() {
                           <option value={scheduleTimezone}>{scheduleTimezone}</option>
                         )}
                     </select>
+                  </label>
+                  <label className="flex items-start gap-2.5 pt-1 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      aria-label="Skip heavy tasks on battery"
+                      checked={skipHeavyOnBattery}
+                      onChange={(e) => setSkipHeavyOnBattery(e.target.checked)}
+                      className="mt-0.5 size-4 rounded accent-accent"
+                    />
+                    <span>
+                      <span className="font-semibold block">Skip heavy tasks on battery</span>
+                      <span className="text-[11px] text-text-muted">
+                        Wait until the laptop is plugged in before starting long runs (ingest, match, discover, triage) so a multi-hour job does not drain your battery.
+                      </span>
+                    </span>
                   </label>
                   <button
                     type="button"

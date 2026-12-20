@@ -18,6 +18,13 @@ embedding:
 tailoring:
   model: ""              # model id used for tailoring advice
 
+schedule:
+  skip_heavy_on_battery: true   # wait for AC power before starting multi-hour runs on laptops
+
+sources:
+  adzuna:
+    enabled: false       # enable after adding ADZUNA_APP_ID and ADZUNA_APP_KEY to .env
+
 # Optional local-only names for resume-specific checks live in data/profile/terms.yaml (git-ignored):
 #   event_name: Your Event
 #   team_name: Your Team

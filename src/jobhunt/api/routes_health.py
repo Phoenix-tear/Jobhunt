@@ -14,7 +14,7 @@ from fastapi import APIRouter
 from jobhunt.alerts.gmail import READONLY_SCOPE
 from jobhunt.api.database import ConfigDep, ReadDb, WriteDb
 from jobhunt.api.schemas import (
-    BudgetForecast, CostProjection, FacetCount, FreshnessHealth, GeminiBillingHealth, LocalStage, GmailHealth, Health,
+    BudgetForecast, BuildInfo, CostProjection, FacetCount, FreshnessHealth, GeminiBillingHealth, LocalStage, GmailHealth, Health,
     HealthWarning, LlmUsage, MatchingHealth, ReadinessChecklist, RunSummaryOut, ScheduleHealth, SourceHealth,
     SourceReportOut, TriageHealth,
 )
@@ -59,6 +59,13 @@ def gmail_health(config: Config) -> GmailHealth:
     )
 
 
+def _is_board_gone_entry(item: dict[str, Any]) -> bool:
+    """HTTP 404 / not_found board entries count as 'board gone', never as an error in the error alert."""
+    kind = str(item.get("kind") or "").lower()
+    message = str(item.get("message") or "")
+    return kind in {"not_found", "board_gone"} or "HTTP 404" in message
+
+
 def _latest_runs(connection: sqlite3.Connection) -> dict[str, RunSummaryOut]:
     rows = connection.execute(
         """SELECT r.* FROM ingestion_runs r
@@ -70,7 +77,12 @@ def _latest_runs(connection: sqlite3.Connection) -> dict[str, RunSummaryOut]:
         if row["errors_json"]:
             try:
                 parsed = json.loads(row["errors_json"])
-                errors = [item for item in parsed if isinstance(item, dict) and item.get("kind") not in {"warning", "skipped"}]
+                errors = [
+                    item for item in parsed
+                    if isinstance(item, dict)
+                    and item.get("kind") not in {"warning", "skipped"}
+                    and not _is_board_gone_entry(item)
+                ]
             except ValueError:
                 errors = []
         first = errors[0] if errors else None
@@ -204,13 +216,14 @@ def build_health(connection: sqlite3.Connection, config: Config, now: datetime) 
         age_hours = (now - parse_iso(last_success)).total_seconds() / 3600 if last_success else None
         enabled = name in configured
         never_run = state is None or state["last_run_at"] is None
-        missing_secrets = _missing_feed_secrets(name) if (enabled and never_run and name != GMAIL_SOURCE) else []
+        missing_secrets = _missing_feed_secrets(name) if (enabled and name != GMAIL_SOURCE) else []
         needs_setup = bool(missing_secrets)
         setup_reason = f"Missing secret(s): {', '.join(missing_secrets)}" if missing_secrets else None
         is_stale = (
             enabled
             and (age_hours is None or age_hours > STALE_AFTER_HOURS)
             and not never_run
+            and not needs_setup
             and not (name == GMAIL_SOURCE and gmail_skipped)
         )
         sources.append(
@@ -345,7 +358,13 @@ def build_health(connection: sqlite3.Connection, config: Config, now: datetime) 
         except OSError:
             last_morning_check = None
 
+    from jobhunt.build_info import get_build_info
+    build_info = get_build_info(config.project_root)
+    if build_info.stale:
+        warnings.insert(0, HealthWarning(code="app_stale_code", message=build_info.message))
+
     return Health(
+        build=BuildInfo(**build_info.as_dict()),
         freshness=_freshness_health(connection, config, now),
         triage=_triage_block(connection, config, now),
         schedule=schedule,

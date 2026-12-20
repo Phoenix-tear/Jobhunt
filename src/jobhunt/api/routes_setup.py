@@ -82,7 +82,37 @@ def complete_setup(request: Request, db: WriteDb, config: ConfigDep) -> dict[str
     res["demo_mode"] = getattr(request.app.state, "demo_mode", False)
     if not res["demo_mode"]:
         _apply_fresh_profile_tailoring(request, db, config, setup_was_completed=was_completed)
+        _apply_fresh_profile_schedule_and_sources(request, config, setup_was_completed=was_completed)
     return res
+
+
+def _apply_fresh_profile_schedule_and_sources(
+    request: Request, config: Any, *, setup_was_completed: bool
+) -> None:
+    """For brand-new profiles only, default skip_heavy_on_battery=true and disable Adzuna until keys exist."""
+    if setup_was_completed:
+        return
+    try:
+        import dataclasses
+        import os
+
+        from jobhunt.settings.storage import write_settings_file
+
+        updates: dict[str, Any] = {"schedule": {"skip_heavy_on_battery": True}}
+        has_adzuna_keys = bool(
+            os.environ.get("ADZUNA_APP_ID", "").strip() and os.environ.get("ADZUNA_APP_KEY", "").strip()
+        )
+        if not has_adzuna_keys:
+            updates["sources"] = {"adzuna": {"enabled": False}}
+        write_settings_file(updates, config.project_root, data_dir=config.data_dir)
+        current_cfg = getattr(request.app.state, "config", config)
+        new_sched = dataclasses.replace(current_cfg.schedule, skip_heavy_on_battery=True)
+        new_sources = dict(current_cfg.sources)
+        if not has_adzuna_keys and "adzuna" in new_sources:
+            new_sources["adzuna"] = dataclasses.replace(new_sources["adzuna"], enabled=False)
+        request.app.state.config = dataclasses.replace(current_cfg, schedule=new_sched, sources=new_sources)
+    except Exception:  # noqa: BLE001 - never block the wizard
+        logger.warning("could not apply fresh-profile schedule/source defaults", exc_info=True)
 
 
 def _apply_fresh_profile_tailoring(request: Request, db: WriteDb, config: Any, *, setup_was_completed: bool) -> None:

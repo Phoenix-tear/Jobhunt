@@ -647,7 +647,18 @@ export interface GeminiBillingHealth {
   detail?: string | null
 }
 
+export interface BuildInfo {
+  running_commit: string | null
+  disk_commit: string | null
+  version: string
+  started_at: string
+  stale: boolean
+  message: string
+  restart_hint: string
+}
+
 export interface Health {
+  build?: BuildInfo | null
   freshness?: FreshnessHealth | null
   triage?: TriageHealth | null
   schedule?: ScheduleHealth | null
@@ -1282,6 +1293,13 @@ export interface CandidateFactItem {
   must_keep?: boolean
 }
 
+export interface DroppedVariantItem {
+  variant: string
+  rule_broken: string | null
+  problems: string[]
+  unrecognised_terms?: string[]
+}
+
 export interface ValidatedCandidateItem {
   candidate: CandidateFactItem
   valid: boolean
@@ -1293,6 +1311,7 @@ export interface ValidatedCandidateItem {
   /** Visible warnings that do not reject the candidate, e.g. "term not found in your write-up: Redis, check it". */
   warnings?: string[]
   unrecognised_terms?: string[]
+  dropped_variants?: DroppedVariantItem[]
   has_warnings?: boolean
 }
 

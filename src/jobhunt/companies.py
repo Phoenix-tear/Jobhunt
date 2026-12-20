@@ -5,8 +5,8 @@ Health rules
 * success   -> counters reset, status = active (also revives an inactive company).
 * failure   -> consecutive_failures += 1; distinct_failure_days += 1 when the failure happens
                on a different UTC day than the previous one. After `failures_to_deactivate`
-               consecutive failures spanning `distinct_failure_days_to_deactivate` days the
-               company becomes inactive.
+               consecutive failures spanning `distinct_failure_days_to_deactivate` days (or 3
+               consecutive HTTP 404 responses, regardless of day) the company becomes inactive.
 * inactive  -> rechecked once every `inactive_recheck_days`.
 Only NotFound/Invalid responses count as failures; timeouts, 429 and 5xx are transient and
 only recorded in `last_error` (see errors.py).
@@ -170,16 +170,16 @@ def record_failure(
     consecutive = row["consecutive_failures"] + 1
 
     status = row["status"]
-    five_404 = consecutive >= 5 and "404" in error
+    three_404 = consecutive >= 3 and "404" in error
     if (
         (consecutive >= settings.failures_to_deactivate and distinct_days >= settings.distinct_failure_days_to_deactivate)
-        or five_404
+        or three_404
     ):
         status = CompanyStatus.INACTIVE.value
 
     stored_error = (
-        f"auto-deactivated (reversible, {consecutive} consecutive 404 failures): {error}"
-        if (five_404 and row["status"] != CompanyStatus.INACTIVE.value)
+        f"auto-deactivated (reversible, {consecutive} consecutive 404 runs): {error}"
+        if three_404
         else error
     )
     connection.execute(

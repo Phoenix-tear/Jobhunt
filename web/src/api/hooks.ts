@@ -947,6 +947,32 @@ export function useApproveAllProjectFacts() {
   })
 }
 
+export function useRelabelProjectFactMetric() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({
+      projectId,
+      factId,
+      metric,
+    }: {
+      projectId: number
+      factId: string
+      metric: string
+    }) =>
+      requestJson<{ status: string; fact_id: string; metric: string }>(
+        `/api/projects/${projectId}/facts/${encodeURIComponent(factId)}/metric`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ metric }),
+        },
+      ),
+    onSuccess: (_, variables) => {
+      void client.invalidateQueries({ queryKey: ['projects'] })
+      void client.invalidateQueries({ queryKey: queryKeys.project(variables.projectId) })
+    },
+  })
+}
+
 
 
 

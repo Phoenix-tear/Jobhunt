@@ -9,6 +9,9 @@ deterministic template is never presented as a letter.
 from __future__ import annotations
 
 import json
+import math
+import sqlite3
+import statistics
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -32,7 +35,47 @@ if TYPE_CHECKING:
 
 MAX_CALLS_PER_CLICK = 6
 MAX_USD_PER_CLICK = 0.10
-REALISTIC_OUTPUT_TOKENS = 2500          # what the per-click dollar limit assumes for a call that has not happened yet
+REALISTIC_OUTPUT_TOKENS = 2500          # fallback when too few ledger rows exist for a purpose
+MIN_CALIBRATED_OUTPUT_TOKENS = 150
+CALIBRATION_WINDOW = 20
+CALIBRATION_MIN_ROWS = 3
+
+
+def calibrated_output_tokens(
+    connection: sqlite3.Connection | None,
+    model: str,
+    purpose: str,
+    *,
+    fallback: int = REALISTIC_OUTPUT_TOKENS,
+    window: int = CALIBRATION_WINDOW,
+    min_rows: int = CALIBRATION_MIN_ROWS,
+) -> int:
+    """Estimate output tokens from the median of the last `window` usage ledger calls for `purpose`.
+
+    Uses `(model, purpose)` when at least `min_rows` rows exist, else falls back to `purpose` across models,
+    and adds 20% headroom (clamped to `[MIN_CALIBRATED_OUTPUT_TOKENS, fallback]`). Never raises `usd_limit`.
+    """
+    if connection is None:
+        return fallback
+    try:
+        rows = connection.execute(
+            "SELECT output_tokens, calls FROM llm_usage "
+            "WHERE purpose = ? AND model = ? AND output_tokens > 0 ORDER BY id DESC LIMIT ?",
+            (purpose, model, window),
+        ).fetchall()
+        if len(rows) < min_rows:
+            rows = connection.execute(
+                "SELECT output_tokens, calls FROM llm_usage "
+                "WHERE purpose = ? AND output_tokens > 0 ORDER BY id DESC LIMIT ?",
+                (purpose, window),
+            ).fetchall()
+    except sqlite3.OperationalError:
+        return fallback
+    if len(rows) < min_rows:
+        return fallback
+    per_call = [float(r[0]) / max(1, int(r[1])) for r in rows]
+    med = statistics.median(per_call)
+    return max(MIN_CALIBRATED_OUTPUT_TOKENS, min(fallback, math.ceil(med * 1.2)))
 WRITE_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
@@ -146,7 +189,8 @@ class StagedRun:
             record["note"] = self.blocked
             return None, record
         prompt_tokens = estimate_tokens(system) + estimate_tokens(prompt)
-        if self.cost + estimate_cost(service.config.pricing, name, prompt_tokens, REALISTIC_OUTPUT_TOKENS,
+        est_output_tokens = calibrated_output_tokens(service.connection, name, self.kind)
+        if self.cost + estimate_cost(service.config.pricing, name, prompt_tokens, est_output_tokens,
                                      utc_now().date()) > self.usd_limit:
             self.blocked = f"cost limit for one click reached (${self.usd_limit:.2f})"
             record["note"] = self.blocked

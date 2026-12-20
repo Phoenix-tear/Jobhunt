@@ -7,6 +7,7 @@ import {
   useCreateProject,
   useProject,
   useProjects,
+  useRelabelProjectFactMetric,
   useSplitProjectSentences,
   useSuggestProjectFacts,
   useUpdateProject,
@@ -392,6 +393,7 @@ function ProjectEditorView({ projectId, isNew, onClose, onSaved }: ProjectEditor
   const splitSentencesMutation = useSplitProjectSentences()
   const approveFactMutation = useApproveProjectFact()
   const approveAllMutation = useApproveAllProjectFacts()
+  const relabelMetricMutation = useRelabelProjectFactMetric()
 
   const projectQuery = useProject(projectId)
   const project = projectQuery.data?.project
@@ -423,6 +425,8 @@ function ProjectEditorView({ projectId, isNew, onClose, onSaved }: ProjectEditor
   const [extractMode, setExtractMode] = useState<'gemini' | 'sentences' | null>(null)
   const [editingCandidateIndex, setEditingCandidateIndex] = useState<number | null>(null)
   const [editingCandidateText, setEditingCandidateText] = useState('')
+  const [relabelingFactId, setRelabelingFactId] = useState<string | null>(null)
+  const [relabelingMetricValue, setRelabelingMetricValue] = useState('')
 
   // Populate from query or draft
   useEffect(() => {
@@ -1357,6 +1361,24 @@ function ProjectEditorView({ projectId, isNew, onClose, onSaved }: ProjectEditor
                         </div>
                       </details>
                     )}
+                    {/* Dropped variants (v24 Part C) */}
+                    {item.dropped_variants && item.dropped_variants.length > 0 && (
+                      <details className="text-[11px] text-on-warning-soft cursor-pointer pt-1" data-testid="dropped-variants">
+                        <summary className="font-medium">
+                          Dropped variants ({item.dropped_variants.length})
+                        </summary>
+                        <div className="mt-1 space-y-1 pl-3 border-l-2 border-warning/40">
+                          {item.dropped_variants.map((dv, dvidx) => (
+                            <div key={dvidx}>
+                              <p className="line-through opacity-80">{dv.variant}</p>
+                              <p className="text-[10px]">
+                                Reason ({dv.rule_broken || 'invalid'}): {dv.problems.join('; ')}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                      </details>
+                    )}
                   </div>
                 )
               })}
@@ -1462,7 +1484,77 @@ function ProjectEditorView({ projectId, isNew, onClose, onSaved }: ProjectEditor
                             {fact.metric}
                           </span>
                         )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRelabelingFactId(fact.fact_id)
+                            setRelabelingMetricValue(fact.metric || '')
+                          }}
+                          className="text-[10px] text-accent hover:underline cursor-pointer"
+                          data-testid={`relabel-metric-${fact.fact_id}`}
+                        >
+                          {fact.metric ? 'Re-label metric' : 'Set metric'}
+                        </button>
                       </div>
+                      {relabelingFactId === fact.fact_id && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                          <input
+                            type="text"
+                            value={relabelingMetricValue}
+                            onChange={(e) => setRelabelingMetricValue(e.target.value)}
+                            placeholder="e.g. 40 interactive calls per day (or leave blank to clear)"
+                            aria-label="Fact metric label"
+                            className="rounded border border-border bg-surface px-2 py-1 text-[11px] text-text w-64"
+                          />
+                          <button
+                            type="button"
+                            disabled={relabelMetricMutation.isPending}
+                            onClick={async () => {
+                              try {
+                                await relabelMetricMutation.mutateAsync({
+                                  projectId: project.id,
+                                  factId: fact.fact_id,
+                                  metric: relabelingMetricValue.trim(),
+                                })
+                                notify(relabelingMetricValue.trim() ? 'Metric updated.' : 'Metric cleared.', 'success')
+                                setRelabelingFactId(null)
+                              } catch (err) {
+                                notify(err instanceof Error ? err.message : 'Failed to update metric.', 'error')
+                              }
+                            }}
+                            className="rounded bg-accent px-2 py-1 text-[10px] font-semibold text-on-accent cursor-pointer"
+                          >
+                            Save
+                          </button>
+                          <button
+                            type="button"
+                            disabled={relabelMetricMutation.isPending}
+                            onClick={async () => {
+                              try {
+                                await relabelMetricMutation.mutateAsync({
+                                  projectId: project.id,
+                                  factId: fact.fact_id,
+                                  metric: '',
+                                })
+                                notify('Metric cleared.', 'success')
+                                setRelabelingFactId(null)
+                              } catch (err) {
+                                notify(err instanceof Error ? err.message : 'Failed to clear metric.', 'error')
+                              }
+                            }}
+                            className="rounded border border-border bg-surface px-2 py-1 text-[10px] text-text cursor-pointer"
+                          >
+                            Clear
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setRelabelingFactId(null)}
+                            className="rounded px-2 py-1 text-[10px] text-text-muted hover:text-text cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      )}
                       <p className="font-medium text-text">{fact.text}</p>
                     </div>
                   </div>

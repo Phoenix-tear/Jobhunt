@@ -21,6 +21,7 @@ const WARNING_HINTS: Record<string, string> = {
   source_errors: 'Open the source row below for the first error.',
   gemini_billing_error: 'Credits must be added in Google AI Studio or Cloud billing (or switch to a free-tier key in Settings > Gemini).',
   gemini_quota_error: 'Wait a few minutes or lower daily call caps in Settings > Budget.',
+  app_stale_code: 'Stop the running server (Ctrl+C) and restart with .\\scripts\\start.ps1 (Windows) or ./scripts/start.sh (macOS/Linux).',
 }
 
 function Tile({ label, value, hint }: { label: string; value: ReactNode; hint?: string }) {
@@ -572,6 +573,16 @@ function HealthBody({ health, onRefetch }: { health: Health; onRefetch?: () => v
         </div>
       ) : null}
 
+      {health.build?.stale ? (
+        <div role="alert" data-testid="stale-build-banner" className="rounded-xl border border-danger/50 bg-danger-soft px-4 py-3 text-sm text-on-danger-soft shadow-xs">
+          <p className="font-semibold">The app is running old code: restart it</p>
+          <p className="mt-1 text-xs font-mono">
+            Running commit {health.build.running_commit ?? 'unknown'} (v{health.build.version}, started {timeAgo(health.build.started_at)}) · On disk: {health.build.disk_commit ?? 'unknown'}
+          </p>
+          <p className="mt-1 text-xs">{health.build.restart_hint}</p>
+        </div>
+      ) : null}
+
       <ReadinessSection readiness={health.readiness} />
 
       <SystemCheckSection />
@@ -672,6 +683,12 @@ function HealthBody({ health, onRefetch }: { health: Health; onRefetch?: () => v
               <StatusDot ok={health.user_agent_contact_set} label={health.user_agent_contact_set ? 'user_agent_contact is set' : 'user_agent_contact is empty'} />
             </li>
             <li className="text-xs text-text-muted font-mono">Database schema version {health.schema_version}</li>
+            {health.build ? (
+              <li className="text-xs text-text-muted font-mono" data-testid="running-build-info">
+                Build {health.build.version} · running {health.build.running_commit ?? 'unknown'} · on disk{' '}
+                {health.build.disk_commit ?? 'unknown'} · started {timeAgo(health.build.started_at)}
+              </li>
+            ) : null}
             <li className="text-xs text-text-muted space-y-1.5" data-testid="gemini-billing-status">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <StatusDot

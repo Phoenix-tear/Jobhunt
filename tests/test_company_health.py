@@ -29,7 +29,7 @@ class TestDeadSlugRule:
         company = insert_company(connection, status="active")
         for _ in range(3):
             clock.advance(hours=1)
-            status = repo.record_failure(connection, company.id, clock(), "HTTP 404", settings)
+            status = repo.record_failure(connection, company.id, clock(), "invalid response", settings)
         row = company_row(connection, company.id)
         assert status == "active"
         assert (row["consecutive_failures"], row["distinct_failure_days"]) == (3, 1)
@@ -45,7 +45,7 @@ class TestDeadSlugRule:
         row = company_row(connection, company.id)
         assert status == "inactive" and row["status"] == "inactive"
         assert (row["consecutive_failures"], row["distinct_failure_days"]) == (3, 2)
-        assert row["last_error"] == "HTTP 404"
+        assert "HTTP 404" in (row["last_error"] or "")
 
     def test_two_failures_over_two_days_is_not_enough(self, connection, clock: FakeClock, settings) -> None:
         company = insert_company(connection, status="active")

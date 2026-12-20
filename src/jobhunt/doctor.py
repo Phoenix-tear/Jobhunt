@@ -65,6 +65,7 @@ class SystemDoctor:
             self.check_sqlite_fts5(),
             self.check_timezone(),
             self.check_gmail(),
+            self.check_running_build(),
         ]
 
     def check_os_arch(self) -> DoctorCheck:
@@ -532,6 +533,28 @@ class SystemDoctor:
             status="warn",
             message=f"{GMAIL_EXPIRED_MESSAGE} ({reason})",
             hint="Run `jobhunt gmail-auth` to re-authorize Gmail access (projects in Google's Testing mode get 7-day tokens)",
+        )
+
+    def check_running_build(self) -> DoctorCheck:
+        from jobhunt.build_info import check_live_server_build, get_build_info, restart_instructions
+
+        info = get_build_info(self.config.project_root)
+        is_stale, stale_msg = check_live_server_build(self.config.project_root)
+        if is_stale and stale_msg:
+            return DoctorCheck(
+                id="running_build",
+                name="Running App Build",
+                status="warn",
+                message=stale_msg,
+                hint=restart_instructions(),
+                details=info.as_dict(),
+            )
+        return DoctorCheck(
+            id="running_build",
+            name="Running App Build",
+            status="pass",
+            message=info.message,
+            details=info.as_dict(),
         )
 
 

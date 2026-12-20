@@ -577,6 +577,7 @@ def get_schedule_view(config: ConfigDep) -> dict[str, Any]:
         "ingest_times": list(config.schedule.ingest_times),
         "match_time": config.schedule.match_time,
         "triage_time": config.schedule.triage_time or "07:30",
+        "skip_heavy_on_battery": bool(config.schedule.skip_heavy_on_battery),
         "timezone": tz_name,
         "configured_timezone": configured,
         "detected_timezone": detected,
@@ -593,6 +594,7 @@ class ScheduleUpdateRequest(BaseModel):
     match_time: str | None = None
     triage_time: str | None = None
     timezone: str | None = None
+    skip_heavy_on_battery: bool | None = None
 
 
 @router.post("/schedule")
@@ -615,6 +617,8 @@ def update_schedule(body: ScheduleUpdateRequest, request: Request, config: Confi
         updates["schedule"]["match_time"] = body.match_time
     if body.triage_time is not None:
         updates["schedule"]["triage_time"] = body.triage_time
+    if body.skip_heavy_on_battery is not None:
+        updates["schedule"]["skip_heavy_on_battery"] = bool(body.skip_heavy_on_battery)
     if body.timezone is not None:
         tz_clean = body.timezone.strip() or "auto"
         if tz_clean.lower() != "auto":
@@ -632,6 +636,7 @@ def update_schedule(body: ScheduleUpdateRequest, request: Request, config: Confi
             ingest_times=tuple(updates["schedule"].get("ingest_times", config.schedule.ingest_times)),
             match_time=updates["schedule"].get("match_time", config.schedule.match_time),
             triage_time=updates["schedule"].get("triage_time", config.schedule.triage_time),
+            skip_heavy_on_battery=updates["schedule"].get("skip_heavy_on_battery", config.schedule.skip_heavy_on_battery),
             timezone=updates["schedule"].get("timezone", config.schedule.timezone),
         )
         new_user = (

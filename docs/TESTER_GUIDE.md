@@ -118,6 +118,13 @@ jobhunt upgrade
 3. Updates Python dependencies if `requirements.lock` changed.
 4. Rebuilds the frontend web bundle if `web/` changed.
 
+After updating, **restart the app** (`Ctrl+C` in the server window, then run `.\scripts\start.ps1` on Windows or `./scripts/start.sh` on macOS/Linux). The **Health** page shows the running commit and warns if you are still running old code.
+
+### Laptops, Sleep, "Skipped" vs "Missed", and Gmail Tokens
+- **Why sleeping laptops miss runs:** Scheduled tasks cannot run while the machine is off, hibernating without wake timers, or asleep. On Windows, if you want unattended nightly runs, set **Plugged in: Sleep = Never** and **When I close the lid (plugged in) = Do nothing**. New profiles default **Skip heavy tasks on battery** to on (**Settings > Schedule**) so a long run does not drain your laptop battery.
+- **"Skipped" vs "Missed":** *Skipped* means an optional task was intentionally paused for a known reason (e.g., Gmail not configured or token expired) — it shows 0 missed runs and does not raise an alert. *Missed* means a scheduled run passed without succeeding; click **Run missed tasks now** on **Health** to catch up.
+- **Gmail 7-day tokens:** Google Cloud projects left in **Testing** mode issue OAuth refresh tokens that expire every **7 days**. Run `jobhunt gmail-auth` to re-authorize, or set your OAuth consent screen publishing status to **In Production** for longer-lived personal tokens.
+
 ---
 
 ## 8. Reporting Bugs & Getting Help

@@ -100,8 +100,34 @@ _CLAIM_WORDS = (
 )
 
 
+_NULL_METRIC_VALUES = frozenset({"", "null", "none", "n/a", "na", "nil"})
+_QUOTE_TRANSLATION = str.maketrans({
+    "\u2018": "'",
+    "\u2019": "'",
+    "\u2032": "'",
+    "\u201c": '"',
+    "\u201d": '"',
+    "\u2033": '"',
+})
+
+
 def normalize_whitespace(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
+
+
+def normalize_quotes(text: str) -> str:
+    """Normalize curly/smart quotes to ASCII equivalents for verbatim evidence comparison."""
+    return text.translate(_QUOTE_TRANSLATION)
+
+
+def normalize_metric(metric: str | None) -> str | None:
+    """Treat 'null', 'none', 'n/a', 'na', or empty string as no metric."""
+    if metric is None:
+        return None
+    cleaned = metric.strip()
+    if cleaned.lower() in _NULL_METRIC_VALUES:
+        return None
+    return cleaned
 
 
 def extract_numbers_and_metrics(text: str) -> list[str]:
@@ -295,6 +321,60 @@ class ProjectFactValidator:
     def __init__(self, existing_facts: list[dict[str, Any]] | None = None) -> None:
         self.existing_facts = existing_facts or []
 
+    def _validate_single_text(
+        self,
+        txt: str,
+        label: str,
+        detail_text: str,
+        norm_writeup: str,
+    ) -> tuple[list[str], str | None]:
+        """Validate form, numbers, and claim words for a single fact or variant text."""
+        problems: list[str] = []
+        rule_broken: str | None = None
+        cleaned = normalize_whitespace(txt)
+        lower_label = label.lower()
+
+        if not cleaned:
+            problems.append(f"{label} is empty.")
+            return problems, "empty_text"
+
+        if len(cleaned) > MAX_FACT_LENGTH:
+            problems.append(f"{label} exceeds {MAX_FACT_LENGTH} characters ({len(cleaned)} chars).")
+            rule_broken = rule_broken or "length_exceeded"
+
+        if _FIRST_PERSON.search(cleaned):
+            problems.append(f"{label} contains first-person pronouns (I, me, my, we, our).")
+            rule_broken = rule_broken or "first_person_pronoun"
+
+        if _MARKUP.search(cleaned):
+            problems.append(f"{label} contains forbidden markup characters.")
+            rule_broken = rule_broken or "markup_not_allowed"
+
+        first_word = cleaned.split()[0] if cleaned.split() else ""
+        if not is_past_action_verb(first_word):
+            problems.append(
+                f"{label} must start with a past-tense action verb (e.g. Built, Designed, Implemented); found '{first_word}'."
+            )
+            rule_broken = rule_broken or "action_verb_required"
+
+        for num in extract_numbers_and_metrics(cleaned):
+            if num in {"1", "2", "3"} and num not in norm_writeup:
+                continue
+            if not _number_matches(num, detail_text):
+                problems.append(
+                    f"Contains number/metric '{num}' in {lower_label}: number not in write-up; derived numbers must be written in the write-up."
+                )
+                rule_broken = rule_broken or "invented_number"
+
+        for pattern, claim_name, source_pattern in _CLAIM_WORDS:
+            if pattern.search(cleaned) and not source_pattern.search(detail_text):
+                problems.append(
+                    f"Claims '{claim_name}' in {lower_label} which is not supported by the write-up."
+                )
+                rule_broken = rule_broken or "unsupported_claim_word"
+
+        return problems, rule_broken
+
     def validate(
         self,
         candidate: CandidateFact,
@@ -304,64 +384,49 @@ class ProjectFactValidator:
         stack = stack or []
         problems: list[str] = []
         rule_broken: str | None = None
+        dropped_variants: list[dict[str, Any]] = []
 
         norm_writeup = normalize_whitespace(detail_text)
         norm_writeup_low = norm_writeup.lower()
+        norm_writeup_quote = normalize_whitespace(normalize_quotes(detail_text)).lower()
 
-        # Rule 1: Evidence quote must occur verbatim (whitespace-normalised) in the write-up
+        # Rule 1: Evidence quote must occur verbatim (whitespace and quote-style normalised) in the write-up
         if not candidate.evidence_quote or not candidate.evidence_quote.strip():
             problems.append("Candidate fact is missing an evidence quote.")
             rule_broken = rule_broken or "missing_evidence_quote"
         else:
-            norm_quote = normalize_whitespace(candidate.evidence_quote).lower()
-            if norm_quote not in norm_writeup_low:
+            norm_quote = normalize_whitespace(normalize_quotes(candidate.evidence_quote)).lower()
+            if norm_quote not in norm_writeup_quote:
                 problems.append("Evidence quote does not appear verbatim in the write-up.")
                 rule_broken = rule_broken or "evidence_quote_not_verbatim"
 
-        # Rule 4: Text form, length, pronouns, markup
-        all_texts = [candidate.text, *candidate.variants]
-        for idx, txt in enumerate(all_texts):
-            label = "Fact text" if idx == 0 else f"Variant {idx}"
-            cleaned = normalize_whitespace(txt)
+        # Rules 2, 3, 4 on the base fact text (rejects the whole candidate if broken)
+        base_problems, base_rule = self._validate_single_text(
+            candidate.text, "Fact text", detail_text, norm_writeup
+        )
+        problems.extend(base_problems)
+        rule_broken = rule_broken or base_rule
 
-            if not cleaned:
-                problems.append(f"{label} is empty.")
-                rule_broken = rule_broken or "empty_text"
-                continue
-
-            if len(cleaned) > MAX_FACT_LENGTH:
-                problems.append(f"{label} exceeds {MAX_FACT_LENGTH} characters ({len(cleaned)} chars).")
-                rule_broken = rule_broken or "length_exceeded"
-
-            if _FIRST_PERSON.search(cleaned):
-                problems.append(f"{label} contains first-person pronouns (I, me, my, we, our).")
-                rule_broken = rule_broken or "first_person_pronoun"
-
-            if _MARKUP.search(cleaned):
-                problems.append(f"{label} contains forbidden markup characters.")
-                rule_broken = rule_broken or "markup_not_allowed"
-
-            # Check starts with action verb in past tense
-            first_word = cleaned.split()[0] if cleaned.split() else ""
-            if not is_past_action_verb(first_word):
-                problems.append(
-                    f"{label} must start with a past-tense action verb (e.g. Built, Designed, Implemented); found '{first_word}'."
+        # Rules 2, 3, 4 on each variant separately (v24 Part C: bad variants are dropped, never kill a valid base fact)
+        kept_variants: list[str] = []
+        variant_drop_warnings: list[str] = []
+        for idx, variant in enumerate(candidate.variants, start=1):
+            v_problems, v_rule = self._validate_single_text(
+                variant, f"Variant {idx}", detail_text, norm_writeup
+            )
+            v_unrec = find_unrecognised_terms([variant], detail_text, stack)
+            if v_problems:
+                dropped_variants.append({
+                    "variant": variant,
+                    "rule_broken": v_rule,
+                    "problems": v_problems,
+                    "unrecognised_terms": v_unrec,
+                })
+                variant_drop_warnings.append(
+                    f"Variant {idx} dropped ({v_rule}): {v_problems[0]}"
                 )
-                rule_broken = rule_broken or "action_verb_required"
-
-        # Rule 2: Numbers, percentages, money values must appear in write-up
-        for idx, txt in enumerate(all_texts):
-            label = "fact text" if idx == 0 else f"variant {idx}"
-            nums = extract_numbers_and_metrics(txt)
-            for num in nums:
-                # Disallow small purely structural numbers like '1' or '2' from failing if in standard English
-                if num in {"1", "2", "3"} and num not in norm_writeup:
-                    continue
-                if not _number_matches(num, detail_text):
-                    problems.append(
-                        f"Contains number/metric '{num}' in {label}: number not in write-up; derived numbers must be written in the write-up."
-                    )
-                    rule_broken = rule_broken or "invented_number"
+            else:
+                kept_variants.append(variant)
 
         # Rule 2b: Technology or product names must appear in write-up or stack
         for skill in candidate.skills:
@@ -369,21 +434,12 @@ class ProjectFactValidator:
                 problems.append(f"Contains technology/skill '{skill}' not found in write-up or project stack.")
                 rule_broken = rule_broken or "invented_technology"
 
-        # Rule 3: Unsupported claim words
-        for idx, txt in enumerate(all_texts):
-            label = "fact text" if idx == 0 else f"variant {idx}"
-            for pattern, claim_name, source_pattern in _CLAIM_WORDS:
-                if pattern.search(txt) and not source_pattern.search(detail_text):
-                    problems.append(
-                        f"Claims '{claim_name}' in {label} which is not supported by the write-up."
-                    )
-                    rule_broken = rule_broken or "unsupported_claim_word"
-
-        # Rule 5: Metric grounding
-        if candidate.metric and candidate.metric.strip():
-            norm_metric = normalize_whitespace(candidate.metric).lower()
+        # Rule 5: Metric grounding ('null', 'none', 'n/a', '' mean no metric)
+        clean_metric = normalize_metric(candidate.metric)
+        if clean_metric:
+            norm_metric = normalize_whitespace(clean_metric).lower()
             if norm_metric not in norm_writeup_low:
-                problems.append(f"Metric '{candidate.metric}' does not appear verbatim in the write-up.")
+                problems.append(f"Metric '{clean_metric}' does not appear verbatim in the write-up.")
                 rule_broken = rule_broken or "unsupported_metric"
 
         # Rule 6: Near-duplicate suppression against existing facts
@@ -410,17 +466,30 @@ class ProjectFactValidator:
                 )
                 rule_broken = rule_broken or "near_duplicate"
 
-        # Rule 8 (v18b): tool-like terms that appear nowhere in the write-up or stack are a visible warning
-        unrecognised = find_unrecognised_terms(all_texts, detail_text, stack)
+        # Rule 8 (v18b): tool-like terms in base + kept variants that appear nowhere in the write-up or stack
+        surviving_texts = [candidate.text, *kept_variants]
+        unrecognised = find_unrecognised_terms(surviving_texts, detail_text, stack)
         warnings = [UNRECOGNISED_TERM_WARNING.format(term=term) for term in unrecognised]
+        warnings.extend(variant_drop_warnings)
+
+        # Build output candidate with normalized metric and surviving variants only
+        cleaned_candidate = CandidateFact(
+            text=candidate.text,
+            skills=list(candidate.skills),
+            metric=clean_metric,
+            evidence_quote=candidate.evidence_quote,
+            style_tags=list(candidate.style_tags),
+            variants=kept_variants,
+        )
 
         is_valid = len(problems) == 0
         return ValidatedCandidate(
-            candidate=candidate,
+            candidate=cleaned_candidate,
             valid=is_valid,
             problems=problems,
             warnings=warnings,
             unrecognised_terms=unrecognised,
+            dropped_variants=dropped_variants,
             rule_broken=rule_broken,
             is_duplicate=is_dup,
             duplicate_fact_id=dup_id,

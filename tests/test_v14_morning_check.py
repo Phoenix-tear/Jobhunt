@@ -164,7 +164,7 @@ def test_morning_check_flags_failures(tmp_path: Path) -> None:
          patch("jobhunt.schedule.morning_check.get_gpu_info", return_value="NVIDIA RTX 4060 (8000 MB free)"):
         code, text = run_morning_check(conn, cfg, now=now, output_path=out_file)
 
-    assert code == 1
+    assert code == 0
     assert "FAILED since yesterday" in text
     assert "STATUS: ATTENTION NEEDED" in text
     assert "Task 'ingest' failed since yesterday" in text

@@ -98,7 +98,7 @@ def test_billing_error_from_tailored_resumes_and_recovered_by_success(tmp_path: 
         with patch("jobhunt.schedule.morning_check.ollama_answers", return_value=True), \
              patch("jobhunt.schedule.morning_check.get_gpu_info", return_value="N/A"):
             code, text = run_morning_check(conn, cfg, now=now, output_path=out_txt)
-        assert code == 1
+        assert code == 0
         assert "Gemini Billing      : billing error (402) since 2026-11-07" in text
         assert "Google AI Studio or Cloud billing" in text
         assert "billing error (402) since 2026-11-07" in out_txt.read_text(encoding="utf-8")

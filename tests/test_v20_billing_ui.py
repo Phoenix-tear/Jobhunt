@@ -75,7 +75,7 @@ def test_402_vs_403_guidance_and_exact_google_message_across_cli_and_doctor(tmp_
         with patch("jobhunt.schedule.morning_check.ollama_answers", return_value=True), \
              patch("jobhunt.schedule.morning_check.get_gpu_info", return_value="N/A"):
             code, text = run_morning_check(conn, cfg, now=now, output_path=tmp_path / "data" / "morning_check.txt")
-        assert code == 1
+        assert code == 0
         assert "pay the outstanding balance at the billing page" in text.lower()
         assert "Your billing account has an outstanding balance" in text
 

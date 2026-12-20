@@ -415,3 +415,51 @@ def get_project_facts(
             "updated_at": link["updated_at"],
         })
     return results
+
+
+def relabel_project_fact_metric(
+    conn: sqlite3.Connection,
+    profile_dir: Path,
+    project_id: int,
+    fact_id: str,
+    metric: str | None,
+) -> dict[str, Any]:
+    """Update or clear the metric label on an approved fact linked to `project_id`."""
+    from jobhunt.projects.validator import normalize_metric
+
+    project = get_project(conn, project_id)
+    if project is None:
+        raise KeyError(f"Project with ID {project_id} not found.")
+    link = conn.execute(
+        "SELECT 1 FROM project_facts WHERE project_id = ? AND fact_id = ?",
+        (project_id, fact_id),
+    ).fetchone()
+    if link is None:
+        raise KeyError(f"Fact '{fact_id}' is not linked to project {project_id}.")
+
+    clean_metric = normalize_metric(metric) or ""
+    if clean_metric:
+        norm_metric = normalize_whitespace(clean_metric).lower()
+        store_file = uf.store_path(profile_dir)
+        store = uf.load_store(store_file)
+        fact = uf.find_fact(store, fact_id)
+        if fact is None:
+            raise KeyError(f"Fact '{fact_id}' not found in user facts store.")
+        haystack = normalize_whitespace(f"{project.detail_text} {fact.get('text', '')}").lower()
+        if norm_metric not in haystack:
+            raise ValueError(f"Metric '{clean_metric}' does not appear in the project write-up or fact text.")
+    else:
+        store_file = uf.store_path(profile_dir)
+        store = uf.load_store(store_file)
+        fact = uf.find_fact(store, fact_id)
+        if fact is None:
+            raise KeyError(f"Fact '{fact_id}' not found in user facts store.")
+
+    fact["metric"] = clean_metric
+    uf.save_store(store_file, store)
+    now = now_iso()
+    conn.execute(
+        "UPDATE project_facts SET updated_at = ? WHERE project_id = ? AND fact_id = ?",
+        (now, project_id, fact_id),
+    )
+    return {"fact_id": fact_id, "metric": clean_metric, "updated_at": now}

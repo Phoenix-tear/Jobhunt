@@ -12,6 +12,7 @@ from jobhunt.projects.validator import (
     ProjectFactValidator,
     extract_numbers_and_metrics,
     is_past_action_verb,
+    normalize_metric,
     normalize_whitespace,
 )
 
@@ -40,19 +41,57 @@ def is_hardware_spec_metric(metric: str | None) -> bool:
     return bool(_HARDWARE_MEMORY_METRIC.match(metric.strip()))
 
 
+# Version/model/protocol numbers that are NOT performance metrics (e.g. '2.5' in 'Qwen 2.5', '4060' in 'RTX 4060').
+_NON_METRIC_CONTEXT = re.compile(
+    r"(?:\bqwen|\brtx|\bgtx|\bpython|\bhttp|\bfts|\bllama|\bgemini|\bgpt|\bclaude|\bbeta|\bv)\s*[-:.]?\s*$",
+    re.IGNORECASE,
+)
+
+
+_MODEL_PARAM_TAG = re.compile(r"^\d+(?:\.\d+)?b$", re.IGNORECASE)
+
+
+def _is_non_metric_number(num: str, text: str) -> bool:
+    """True when `num` is a hardware spec or a model/version/status number rather than a result metric."""
+    if is_hardware_spec_metric(num):
+        return True
+    cleaned = num.strip()
+    # LLM parameter-size tags like ':7b' in 'qwen2.5:7b-instruct' or '8b-chat' are not performance metrics.
+    if _MODEL_PARAM_TAG.match(cleaned):
+        matches = list(re.finditer(rf"(?<!\d){re.escape(cleaned)}(?![a-z0-9])", text, re.I))
+        if matches and all(
+            (m.start() > 0 and text[m.start() - 1] in ":-_")
+            or bool(re.match(r"-(?:instruct|chat|base|it|fp\d+|q\d)", text[m.end():m.end() + 12], re.I))
+            for m in matches
+        ):
+            return True
+    # A plain number without units/$/% immediately preceded by a model/GPU/version prefix (or inside e.g. 'qwen2.5')
+    # is not a performance metric.
+    if re.fullmatch(r"\d+(?:\.\d+)?", cleaned):
+        matches = list(re.finditer(rf"(?<!\d){re.escape(cleaned)}(?!\d)", text))
+        if matches and all(
+            bool(
+                _NON_METRIC_CONTEXT.search(text[max(0, m.start() - 16):m.start()])
+                or re.search(r"\b[a-z]+\s*\d+\.\s*$", text[max(0, m.start() - 16):m.start()], re.I)
+                or (m.start() > 0 and text[m.start() - 1] == "." and re.search(r"[a-z]\s*\d*\.$", text[max(0, m.start() - 16):m.start()], re.I))
+                or (m.start() > 0 and text[m.start() - 1].isalpha())
+            )
+            for m in matches
+        ):
+            return True
+    return False
+
+
 def pick_performance_metric(text: str, *, preferred: str | None = None) -> str | None:
-    """Pick a result/count/cost metric from `text`, avoiding hardware specs like '8 GB' when another metric exists."""
+    """Pick a result/count/cost metric from `text`, avoiding hardware specs like '8 GB' and model versions."""
+    pref = normalize_metric(preferred)
     nums = extract_numbers_and_metrics(text)
-    non_hw = [n for n in nums if not is_hardware_spec_metric(n)]
-    if preferred and preferred.strip():
-        if not is_hardware_spec_metric(preferred):
-            return preferred.strip()
-        if non_hw:
-            return non_hw[0]
-        return None
-    if non_hw:
-        return non_hw[0]
-    return None
+    candidates = [n for n in nums if not _is_non_metric_number(n, text)]
+    if pref:
+        if not is_hardware_spec_metric(pref):
+            return pref
+        return candidates[0] if candidates else None
+    return candidates[0] if candidates else None
 
 
 def derive_tech_stack_from_writeup(detail_text: str, limit: int = 12) -> list[str]:
@@ -186,7 +225,7 @@ DETAIL WRITE-UP:
     rejected_candidates: list[dict[str, Any]] = []
 
     for raw in raw_candidates:
-        raw_metric = str(raw["metric"]).strip() if raw.get("metric") else None
+        raw_metric = normalize_metric(str(raw["metric"]) if raw.get("metric") is not None else None)
         cand_text = str(raw.get("text", "")).strip()
         evidence = str(raw.get("evidence_quote", "")).strip()
         chosen_metric = pick_performance_metric(f"{cand_text} {evidence}", preferred=raw_metric)

@@ -622,7 +622,18 @@ class GeminiBillingHealth(BaseModel):
     detail: str | None = None
 
 
+class BuildInfo(BaseModel):
+    running_commit: str | None = None
+    disk_commit: str | None = None
+    version: str
+    started_at: str
+    stale: bool = False
+    message: str
+    restart_hint: str
+
+
 class Health(BaseModel):
+    build: BuildInfo | None = None
     freshness: FreshnessHealth | None = None
     schedule: ScheduleHealth | None = None
     matching: MatchingHealth | None = None

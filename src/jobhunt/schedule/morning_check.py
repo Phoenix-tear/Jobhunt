@@ -188,6 +188,14 @@ def run_morning_check(
 
     gpu_str = get_gpu_info()
     lines.append(f"   GPU / VRAM    : {gpu_str}")
+    from jobhunt.build_info import check_live_server_build
+    try:
+        stale_server, stale_msg = check_live_server_build(config.project_root)
+        if stale_server and stale_msg:
+            lines.append(f"   App Build     : STALE — {stale_msg}")
+            attention_reasons.append(stale_msg)
+    except Exception:  # noqa: BLE001 - best-effort check
+        pass
     lines.append("")
 
     # 4. Triage Coverage & Unjudged Queue
@@ -251,13 +259,13 @@ def run_morning_check(
         lines.append("   None")
     lines.append("")
 
-    # Status summary
+    # Status summary (exit 0 when the report succeeds; reserve non-zero for crashes)
     lines.append("=" * 80)
     if attention_reasons:
         lines.append(f"STATUS: ATTENTION NEEDED ({len(attention_reasons)} item(s)):")
         for reason in attention_reasons:
             lines.append(f"  * {reason}")
-        exit_code = 1
+        exit_code = 0
     else:
         lines.append("STATUS: ALL SYSTEMS HEALTHY")
         exit_code = 0

@@ -152,11 +152,15 @@ class TestHealth:
                    ("remotive", to_iso(now - timedelta(hours=200)), to_iso(now - timedelta(hours=200))))
         db.execute("""INSERT INTO ingestion_runs (source, started_at, finished_at, companies_checked, jobs_seen, jobs_new,
                       jobs_closed, jobs_skipped_by_prefilter, errors_json) VALUES ('greenhouse', ?, ?, 5, 100, 7, 1, 80, ?)""",
-                   (to_iso(now), to_iso(now), json.dumps([{"company": "greenhouse/x", "kind": "not_found", "message": "HTTP 404"}])))
+                   (to_iso(now), to_iso(now), json.dumps([
+                       {"company": "greenhouse/x", "kind": "not_found", "message": "HTTP 404"},
+                       {"company": "greenhouse/y", "kind": "timeout", "message": "timed out"},
+                   ])))
         sources = {s["source"]: s for s in client.get("/api/health").json()["sources"]}
         assert sources["greenhouse"]["stale"] is False and sources["greenhouse"]["fetch_count_today"] == 12
+        # v24: 404/not_found is "board gone" and excluded from error_count; timeout still counts
         assert sources["greenhouse"]["last_run"]["jobs_new"] == 7 and sources["greenhouse"]["last_run"]["error_count"] == 1
-        assert "not_found" in sources["greenhouse"]["last_run"]["first_error"]
+        assert "timeout" in sources["greenhouse"]["last_run"]["first_error"]
         assert sources["remotive"]["stale"] is True and sources["remotive"]["age_hours"] > 190
         assert sources["lever"]["never_run"] is True and sources["lever"]["stale"] is False
         warnings = [w["code"] for w in client.get("/api/health").json()["warnings"]]

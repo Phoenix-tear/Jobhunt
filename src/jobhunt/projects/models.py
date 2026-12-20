@@ -100,6 +100,8 @@ class ValidatedCandidate:
     # Visible warnings that do NOT reject the candidate (v18b): "term not found in your write-up: X, check it".
     warnings: list[str] = field(default_factory=list)
     unrecognised_terms: list[str] = field(default_factory=list)
+    # Variants dropped individually because they failed validation while the base fact passed (v24 Part C).
+    dropped_variants: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def has_warnings(self) -> bool:
@@ -112,6 +114,7 @@ class ValidatedCandidate:
             "problems": self.problems,
             "warnings": self.warnings,
             "unrecognised_terms": self.unrecognised_terms,
+            "dropped_variants": self.dropped_variants,
             "has_warnings": self.has_warnings,
             "rule_broken": self.rule_broken,
             "is_duplicate": self.is_duplicate,

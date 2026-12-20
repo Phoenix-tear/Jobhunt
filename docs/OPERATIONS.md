@@ -39,6 +39,11 @@ jobhunt upgrade
 4. **Web Build:** If `web/` source code changed, executes `npm ci && npm run build`.
 5. `jobhunt upgrade` **never runs `git pull` on its own**, ensuring you retain full control over git branching and checkout state.
 
+### Restarting After an Update
+1. Stop the running server window (`Ctrl+C`) so it stops serving old code.
+2. Start it again with `.\scripts\start.ps1` on Windows (or `./scripts/start.sh` on macOS/Linux).
+3. Open **Health** and confirm the **Running build** commit matches the commit on disk (the stale-code banner disappears).
+
 ---
 
 ## 3. Modular Scheduler Backends
@@ -63,9 +68,15 @@ jobhunt schedule-install --yes
 jobhunt schedule-remove
 ```
 
-### Automatic Skipping of Optional Tasks
-- If Gmail integration is not configured or its authorization has expired, `schedule-install` automatically skips `jobhunt-ingest-email` and logs a clean notice rather than creating a failing task.
-- `morning-check` recognizes uninstalled or unconfigured optional tasks and skips them cleanly without raising attention alerts.
+### Automatic Skipping of Optional Tasks ("Skipped" vs "Missed")
+- **Skipped:** An optional task intentionally did not run for a known reason (for example, `ingest-email` when Gmail is not configured or its OAuth token expired). Skipped tasks count as **0 missed runs** and never trigger missed-run or stale-source alerts.
+- **Missed:** A required task (such as `ingest`, `match`, `triage`, or `discover`) passed its scheduled window without succeeding. Use **Run missed tasks now** on Health to catch up.
+
+### Why Sleeping Laptops Miss Runs (Recommended Windows Power Settings)
+Windows Task Scheduler cannot start a task while a laptop is shut down, hibernating without wake timers, or asleep with the lid closed. On **Windows**, for reliable nightly runs set:
+- **Plugged in -> Sleep:** **Never**
+- **Plugged in -> When I close the lid:** **Do nothing** (Control Panel -> Power Options -> Choose what closing the lid does)
+- Keep **Skip heavy tasks on battery** enabled in **Settings > Schedule** on laptops (the default for new profiles) so multi-hour runs wait for AC power instead of draining the battery.
 
 ---
 
@@ -85,9 +96,9 @@ jobhunt morning-check
 6. **Recent Errors:** First line of any error logged in `scheduled_runs` during the last 24 hours.
 
 ### Exit Codes & Integration
-- **`0`:** All systems healthy.
-- **`1`:** Attention needed (e.g., failed scheduled run, budget cap exceeded, Ollama unreachable).
-- Output is automatically mirrored to `data/morning_check.txt` and surfaced prominently on the web UI **Health** page.
+- **`0`:** Report completed normally (including when "ATTENTION NEEDED" items are listed inside the report text).
+- **Non-zero (`1`+):** Reserved for unexpected crashes when generating the report.
+- Output is automatically mirrored to `data/morning_check.txt` and surfaced prominently on the web UI **Health** page (including a stale-code warning if the live server is running an older commit than disk).
 
 ---
 

@@ -399,6 +399,35 @@ def approve_facts_endpoint(
     }
 
 
+class RelabelMetricRequest(BaseModel):
+    metric: str | None = Field(default=None, max_length=120)
+
+
+@router.patch("/{project_id}/facts/{fact_id}/metric")
+def relabel_project_fact_metric_endpoint(
+    project_id: int,
+    fact_id: str,
+    body: RelabelMetricRequest,
+    db: WriteDb,
+    config: ConfigDep,
+) -> dict[str, Any]:
+    """Re-label or clear the metric on an approved project fact."""
+    try:
+        updated = service.relabel_project_fact_metric(
+            db,
+            _profile_dir(config),
+            project_id,
+            fact_id,
+            body.metric,
+        )
+    except KeyError as err:
+        raise HTTPException(status_code=404, detail=str(err)) from err
+    except ValueError as err:
+        raise HTTPException(status_code=422, detail=str(err)) from err
+    facts = service.get_project_facts(db, _profile_dir(config), project_id)
+    return {"status": "ok", **updated, "facts": facts, "facts_hash": routes_facts.combined_facts_hash(config)}
+
+
 @router.get("/{project_id}/facts")
 def get_project_facts_endpoint(
     project_id: int,
