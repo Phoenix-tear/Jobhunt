@@ -10,7 +10,7 @@ from pathlib import Path
 from jobhunt import companies as company_repo
 from jobhunt.api.routes_health import build_health
 from jobhunt.config import Config, LifecycleSettings, SourceSettings
-from jobhunt.schedule.definitions import build_task_specs, count_missed_runs
+from jobhunt.schedule.definitions import build_task_specs, count_missed_runs, resolved_timezone
 from jobhunt.schedule.health import GMAIL_EXPIRED_MESSAGE, build_schedule_health, local_gmail_status
 from jobhunt.schedule.morning_check import run_morning_check
 from jobhunt.schedule.runner import GMAIL_STATE_KEY, set_state
@@ -62,7 +62,7 @@ def test_missed_runs_identical_across_health_and_morning_check_and_skips_gmail(
     assert by_task["ingest-email"]["missed_warning"] is False
     assert by_task["ingest-email"]["skipped_reason"] == GMAIL_EXPIRED_MESSAGE
     assert by_task["ingest"]["missed_runs"] == count_missed_runs(
-        build_task_specs(cfg.schedule)["ingest"], "2026-12-15T14:32:00Z", now, "Asia/Kolkata"
+        build_task_specs(cfg.schedule)["ingest"], "2026-12-15T14:32:00Z", now, resolved_timezone(cfg)
     )
     assert by_task["ingest"]["missed_runs"] <= 14
 
